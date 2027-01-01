@@ -214,7 +214,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/computer/state", Devices: mobile,
 			Handle: func(context.Context, *gateway.Request) (any, error) { return s.State(), nil }})
 
-		Changed.Listen(c, func(st State) { g.Hub().Publish("computer.state", st) })
+		Changed.Listen(c, func(st State) { g.Hub().PublishDesktop("computer.state", st) })
 		return nil
 	},
 })

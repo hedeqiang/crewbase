@@ -225,11 +225,42 @@ func (s *Seatbelt) Confine(ctx context.Context, argv []string, cwd string, env [
 	return c, nil
 }
 
+var (
+	darwinTempOnce sync.Once
+	darwinTempVal  string
+)
+
+// darwinUserTempDir returns macOS's per-user temp directory
+// (_CS_DARWIN_USER_TEMP_DIR, typically /var/folders/.../T/), cached once per
+// process. When the host sets a custom TMPDIR (e.g. /tmp/...), os.TempDir()
+// no longer includes this path, yet macOS tools (mktemp, Foundation, Xcode)
+// still resolve it via confstr.
+func darwinUserTempDir() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	darwinTempOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+		if err != nil {
+			return
+		}
+		if p := strings.TrimSpace(string(out)); p != "" && filepath.IsAbs(p) {
+			darwinTempVal = filepath.Clean(p)
+		}
+	})
+	return darwinTempVal
+}
+
 // tempDirs lists the system temp directories commands may write to.
 // Caller-supplied TMPDIR values are never blindly promoted outside system temp
 // directories, and are never added in read-only mode.
 func tempDirs(mode string, env []string) []string {
 	out := []string{"/private/tmp", "/private/var/tmp", os.TempDir()}
+	if d := darwinUserTempDir(); d != "" {
+		out = append(out, d)
+	}
 	if mode == sandbox.ModeReadOnly {
 		return out
 	}
@@ -246,7 +277,11 @@ func isAllowedTempDir(v string) bool {
 	if r == "" || r == "/" {
 		return false
 	}
-	for _, base := range []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", os.TempDir()} {
+	bases := []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", os.TempDir()}
+	if d := darwinUserTempDir(); d != "" {
+		bases = append(bases, d)
+	}
+	for _, base := range bases {
 		br := resolve(base)
 		if br == "" || br == "/" {
 			continue

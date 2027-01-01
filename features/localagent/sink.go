@@ -31,11 +31,13 @@ type turnSink struct {
 	effMode  string
 	ws       string
 
-	mu        sync.Mutex
-	parts     []llm.Part
-	toolNames map[string]string
-	toolDone  map[string]bool
-	steps     int
+	mu           sync.Mutex
+	parts        []llm.Part
+	toolNames    map[string]string
+	toolDone     map[string]bool
+	steps        int
+	streamCtx    context.Context
+	streamCancel context.CancelFunc
 }
 
 func newTurnSink(c *kernel.Context, disp kernel.Dispatcher, a *agent.Agent, ss *session.Session, in agent.Input, localID string) *turnSink {
@@ -50,6 +52,41 @@ func newTurnSink(c *kernel.Context, disp kernel.Dispatcher, a *agent.Agent, ss *
 		ws:        a.Workspace(),
 		toolNames: map[string]string{},
 		toolDone:  map[string]bool{},
+	}
+}
+
+func (t *turnSink) emit(c llm.Chunk) {
+	if c.Type != "done" && c.Text != "" {
+		agentloop.Stream.Emit(t.disp, agentloop.StreamEvent{Agent: t.a.ID(), Session: t.ss.ID(), Chunk: c})
+	}
+}
+
+func (t *turnSink) ensureStreamCtx(ctx context.Context) context.Context {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.streamCtx == nil {
+		t.streamCtx, t.streamCancel = context.WithCancel(ctx)
+	}
+	return t.streamCtx
+}
+
+func (t *turnSink) finishStream(emit bool) {
+	t.mu.Lock()
+	sctx, cancel := t.streamCtx, t.streamCancel
+	t.streamCtx, t.streamCancel = nil, nil
+	t.mu.Unlock()
+	if sctx == nil {
+		return
+	}
+	defer cancel()
+	var flushFn llm.StreamFlushFunc
+	if emit {
+		flushFn = t.emit
+	}
+	fctx := llm.WithStreamFlush(sctx, flushFn)
+	out, err := llm.StreamChunk.Run(t.disp, fctx, llm.Chunk{Type: "done"}, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
+	if emit && err == nil {
+		t.emit(out)
 	}
 }
 
@@ -68,13 +105,12 @@ func (t *turnSink) emitChunk(ctx context.Context, typ, text string) {
 	// Match the standard model path. StreamChunk owns streaming policy,
 	// and Response processes the complete reply before it is recorded.
 	ch := llm.Chunk{Type: typ, Text: text}
-	out, err := llm.StreamChunk.Run(t.disp, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
+	sctx := llm.WithStreamFlush(t.ensureStreamCtx(ctx), t.emit)
+	out, err := llm.StreamChunk.Run(t.disp, sctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
 	if err != nil {
 		return
 	}
-	if out.Text != "" {
-		agentloop.Stream.Emit(t.disp, agentloop.StreamEvent{Agent: t.a.ID(), Session: t.ss.ID(), Chunk: out})
-	}
+	t.emit(out)
 }
 
 func (t *turnSink) emitThinking(ctx context.Context, delta string) {
@@ -165,6 +201,7 @@ func (t *turnSink) finishTool(callID, fallbackName, content string, isErr, denie
 }
 
 func (t *turnSink) closeOpenTools(cancelled bool) {
+	t.finishStream(false)
 	t.mu.Lock()
 	var open []struct{ id, name string }
 	for id, name := range t.toolNames {
@@ -413,6 +450,7 @@ func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string
 		t.closeOpenTools(true)
 		return agentloop.ExternalTurnResult{}, ctx.Err()
 	}
+	t.finishStream(true)
 	t.closeOpenTools(false)
 
 	t.mu.Lock()

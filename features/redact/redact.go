@@ -7,6 +7,7 @@ package redact
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"reflect"
 	"regexp"
@@ -39,6 +40,11 @@ type SecretSource interface {
 	Secrets() []string
 }
 
+var (
+	pemBeginRe = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`)
+	pemEndRe   = regexp.MustCompile(`-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`)
+)
+
 // patterns are common token shapes. need is a literal every match contains
 // (lower-cased and compared case-insensitively when fold is set): text
 // without it skips the regexp entirely, which is most streamed text.
@@ -55,7 +61,7 @@ var patterns = []struct {
 	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), Placeholder, "IA", false},
 	{regexp.MustCompile(`\bcbd_[A-Za-z0-9_\-]{32,}`), Placeholder, "cbd_", false},
 	{regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), Placeholder, "AIza", false},
-	{regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`), Placeholder, "PRIVATE KEY-----", false},
+	{regexp.MustCompile(`(?s)-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|$)`), Placeholder, "PRIVATE KEY-----", false},
 	{regexp.MustCompile(`(?i)\b(Bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*`), "${1} " + Placeholder, "bearer", true},
 }
 
@@ -182,18 +188,21 @@ func (c *setCache) get(src SecretSource) *secretSet {
 
 // streamTailRe matches an incomplete secret token prefix at the very end of a
 // streamed chunk so it is held until the next chunk arrives.
-var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github_pat|xox[abprs]?|AKI|ASI|cb|AIz|Bear(?:er)?)|-{2,5}(?:BEG(?:IN)?)?)$`)
+var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?-{0,5}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github_pat|xox[abprs]?|AKI|ASI|cb|AIz|Bear(?:er)?)|-{2,5}(?:B(?:E(?:G(?:I(?:N)?)?)?)?)?)$`)
 
 const (
 	maxStreamHold    = 256
 	maxStreamEntries = 128
+	maxPEMEndTail    = 64
 	streamEntryTTL   = 2 * time.Minute
 )
 
 type streamState struct {
 	pending  string
+	pemTail  string
 	lastType string
 	inToken  bool
+	inPEM    bool
 	updated  time.Time
 }
 
@@ -206,10 +215,11 @@ func newStreamRedactor() *streamRedactor {
 	return &streamRedactor{streams: map[any]*streamState{}}
 }
 
-func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet) llm.Chunk {
-	if ctx == nil || !reflect.TypeOf(ctx).Comparable() {
+func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet) (*llm.Chunk, llm.Chunk) {
+	key := llm.StreamContextKey(ctx)
+	if key == nil || !reflect.TypeOf(key).Comparable() {
 		ch.Text = secrets.redact(ch.Text)
-		return ch
+		return nil, ch
 	}
 	now := time.Now()
 	sr.mu.Lock()
@@ -225,23 +235,51 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		}
 	}
 	if ch.Type != "text" && ch.Type != "thinking" {
-		delete(sr.streams, ctx)
+		var flushed *llm.Chunk
+		if st, ok := sr.streams[key]; ok {
+			if st.pending != "" && !st.inPEM {
+				if txt := secrets.redact(st.pending); txt != "" {
+					flushed = &llm.Chunk{Type: st.lastType, Text: txt}
+				}
+			}
+			delete(sr.streams, key)
+		}
 		ch.Text = secrets.redact(ch.Text)
-		return ch
+		return flushed, ch
 	}
-	st, ok := sr.streams[ctx]
+	st, ok := sr.streams[key]
 	if !ok {
 		st = &streamState{}
-		sr.streams[ctx] = st
+		sr.streams[key] = st
 	}
 	st.updated = now
+	var flushed *llm.Chunk
 	if st.lastType != "" && st.lastType != ch.Type {
+		if st.pending != "" && !st.inPEM {
+			if txt := secrets.redact(st.pending); txt != "" {
+				flushed = &llm.Chunk{Type: st.lastType, Text: txt}
+			}
+		}
 		st.pending = ""
+		st.pemTail = ""
 		st.inToken = false
+		st.inPEM = false
 	}
 	st.lastType = ch.Type
 
 	text := ch.Text
+	if st.inPEM {
+		buf := st.pemTail + text
+		loc := pemEndRe.FindStringIndex(buf)
+		if loc == nil {
+			st.pemTail = tailBytes(buf, maxPEMEndTail)
+			ch.Text = ""
+			return flushed, ch
+		}
+		st.inPEM = false
+		st.pemTail = ""
+		text = buf[loc[1]:]
+	}
 	if st.inToken {
 		i := 0
 		for i < len(text) && isTokenChar(text[i]) {
@@ -249,7 +287,7 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		}
 		if i == len(text) {
 			ch.Text = ""
-			return ch
+			return flushed, ch
 		}
 		text = text[i:]
 		st.inToken = false
@@ -257,11 +295,18 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 
 	combined := st.pending + text
 	st.pending = ""
+	if unclosedIdx, bodyStart := unclosedPEMStart(combined); unclosedIdx >= 0 {
+		prefix := secrets.redact(combined[:unclosedIdx])
+		st.inPEM = true
+		st.pemTail = tailBytes(combined[bodyStart:], maxPEMEndTail)
+		ch.Text = prefix + Placeholder
+		return flushed, ch
+	}
 	redacted := secrets.redact(combined)
-	if strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) {
+	if strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) && !endsWithPEMEnd(combined) {
 		st.inToken = true
 		ch.Text = redacted
-		return ch
+		return flushed, ch
 	}
 	hold := holdbackLen(redacted, secrets.raw)
 	if hold > maxStreamHold {
@@ -274,10 +319,45 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		}
 		st.pending = redacted[cut:]
 		ch.Text = redacted[:cut]
-		return ch
+		return flushed, ch
 	}
 	ch.Text = redacted
-	return ch
+	return flushed, ch
+}
+
+func unclosedPEMStart(s string) (int, int) {
+	if !strings.Contains(s, "PRIVATE KEY-----") {
+		return -1, -1
+	}
+	pos := 0
+	for pos < len(s) {
+		b := pemBeginRe.FindStringIndex(s[pos:])
+		if b == nil {
+			return -1, -1
+		}
+		bStart, bEnd := pos+b[0], pos+b[1]
+		e := pemEndRe.FindStringIndex(s[bEnd:])
+		if e == nil {
+			return bStart, bEnd
+		}
+		pos = bEnd + e[1]
+	}
+	return -1, -1
+}
+
+func endsWithPEMEnd(s string) bool {
+	if !strings.HasSuffix(s, "PRIVATE KEY-----") {
+		return false
+	}
+	locs := pemEndRe.FindAllStringIndex(s, -1)
+	return len(locs) > 0 && locs[len(locs)-1][1] == len(s)
+}
+
+func tailBytes(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[len(s)-maxLen:]
 }
 
 func isTokenChar(b byte) bool {
@@ -384,8 +464,8 @@ func redactResult(r tools.Result, secrets *secretSet) tools.Result {
 	r.Content = secrets.redact(r.Content)
 	if r.Data != nil {
 		if b, err := json.Marshal(r.Data); err == nil {
-			if red := secrets.redact(string(b)); red != string(b) {
-				r.Data = json.RawMessage(red)
+			if red := redactJSON(json.RawMessage(b), secrets); string(red) != string(b) {
+				r.Data = red
 			}
 		}
 	}
@@ -474,6 +554,10 @@ func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 	if err := dec.Decode(&v); err != nil {
 		return json.RawMessage(secrets.redact(string(raw)))
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return json.RawMessage(secrets.redact(string(raw)))
+	}
 	changed := false
 	var walk func(any) any
 	walk = func(x any) any {
@@ -551,7 +635,23 @@ var Plugin = kernel.Register(kernel.Spec{
 		sr := newStreamRedactor()
 		llm.StreamChunk.Prepend(c, func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
 			s := secrets()
-			ch = sr.process(ctx, ch, s)
+			flushed, ch := sr.process(ctx, ch, s)
+			if flushed != nil && flushed.Text != "" {
+				flushFn, hasFlush := llm.StreamFlush(ctx)
+				if !hasFlush || flushFn != nil {
+					fIn := flushed.Text
+					fOut, err := next(ctx, *flushed)
+					if err != nil {
+						return fOut, err
+					}
+					if fOut.Text != fIn {
+						fOut.Text = s.redact(fOut.Text)
+					}
+					if flushFn != nil && fOut.Text != "" {
+						flushFn(fOut)
+					}
+				}
+			}
 			in := ch.Text
 			out, err := next(ctx, ch)
 			// text no later listener changed is already redacted

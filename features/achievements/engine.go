@@ -125,6 +125,7 @@ type UnlockEvent struct {
 	TotalXP  int         `json:"totalXp"`
 	RankUp   *RankUpInfo `json:"rankUp,omitempty"`
 	AgentID  string      `json:"agentId,omitempty"`
+	Agent    string      `json:"agent,omitempty"` // gateway SSE routing key
 	At       string      `json:"at"`
 }
 
@@ -444,6 +445,9 @@ func (s *Service) publishUnlocks(unlocks []UnlockEvent) {
 	}
 	for _, u := range unlocks {
 		if u.Scope == ScopeGlobal {
+			if u.Agent == "" && u.AgentID != "" {
+				u.Agent = u.AgentID
+			}
 			hub.Publish("achievement.unlocked", u)
 		}
 	}
@@ -556,6 +560,7 @@ func (s *Service) evalMetricLocked(scope, key string, val float64, atISO, agentI
 				TotalXP:  newTotalXP,
 				RankUp:   rankUp,
 				AgentID:  agentID,
+				Agent:    agentID,
 				At:       atISO,
 			})
 			rankUp = nil
@@ -573,6 +578,7 @@ func (s *Service) evalMetricLocked(scope, key string, val float64, atISO, agentI
 					TotalXP:  newTotalXP,
 					RankUp:   rankUp,
 					AgentID:  agentID,
+					Agent:    agentID,
 					At:       atISO,
 				})
 				rankUp = nil
@@ -968,25 +974,145 @@ func (s *Service) buildBadgeViewLocked(scope string, d BadgeDef, pinSet map[stri
 	return view
 }
 
+func (s *Service) buildFilteredBadgeViewLocked(d BadgeDef, allowedAgents []string, pinSet map[string]bool) BadgeView {
+	var tier int
+	var progress float64
+	var unlocked map[string]TierUnlock
+	var updatedAt string
+	if d.Scope != ScopeGlobalOnly {
+		for _, aid := range allowedAgents {
+			b := s.badges[aid][d.ID]
+			if b != nil {
+				progress += b.progress
+				if b.updatedAt > updatedAt {
+					updatedAt = b.updatedAt
+				}
+				for k, u := range b.unlocked {
+					if unlocked == nil {
+						unlocked = map[string]TierUnlock{}
+					}
+					if prev, ok := unlocked[k]; !ok || (u.At != "" && (prev.At == "" || u.At < prev.At)) {
+						unlocked[k] = TierUnlock{At: u.At, Agent: aid}
+					}
+				}
+			} else if c := s.counters[aid][d.Metric]; c != nil {
+				progress += c.value
+				if c.updatedAt > updatedAt {
+					updatedAt = c.updatedAt
+				}
+			}
+		}
+		tier = d.TierFor(progress)
+	}
+	hiddenLocked := d.Hidden && tier == 0
+	view := BadgeView{
+		ID:            d.ID,
+		Category:      d.Category,
+		Scope:         d.Scope,
+		Rarity:        d.Rarity,
+		Sets:          badgeToSets[d.ID],
+		Tier:          tier,
+		MaxTier:       MaxTier,
+		Progress:      progress,
+		NextGoal:      d.NextGoal(tier),
+		Thresholds:    d.Thresholds,
+		Unit:          d.Unit,
+		XP:            CumTierXP(tier),
+		Hidden:        d.Hidden,
+		HiddenLocked:  hiddenLocked,
+		UnlockedTiers: unlocked,
+		Pinned:        pinSet[d.ID],
+		UpdatedAt:     updatedAt,
+		LegacyAlias:   d.LegacyAlias,
+	}
+	if hiddenLocked {
+		view.Progress = 0
+		view.NextGoal = 0
+		view.Thresholds = [MaxTier]float64{}
+	}
+	return view
+}
+
 // Snapshot returns the full achievement hall view for global or a single agent.
 func (s *Service) Snapshot(scope string) SnapshotResponse {
+	return s.SnapshotFor(scope, nil, true)
+}
+
+// SnapshotFor returns the achievement hall view filtered by caller visibility.
+// When visible is non-nil, agent listings, unlock attributions and journal
+// entries omit invisible agents; when isAdmin is false and scope is global,
+// badge progress is aggregated strictly across visible agents instead of
+// exposing workspace-wide totals.
+func (s *Service) SnapshotFor(scope string, visible func(agentID string) bool, isAdmin bool) SnapshotResponse {
 	if scope == "" || scope == "all" {
 		scope = ScopeGlobal
 	}
 	scope = strings.TrimPrefix(scope, "agent:")
+	allow := func(id string) bool { return visible == nil || visible(id) }
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	pinned := s.pinnedLocked()
-	pinSet := make(map[string]bool, len(pinned))
-	for _, id := range pinned {
-		pinSet[id] = true
+	var pinned []string
+	pinSet := map[string]bool{}
+	if isAdmin {
+		pinned = s.pinnedLocked()
+		for _, id := range pinned {
+			pinSet[id] = true
+		}
+	} else {
+		pinned = []string{}
+	}
+
+	// Build selectable agents summary (filtered by visibility; personal chats excluded).
+	agentMap := map[string]string{}
+	if s.agents != nil {
+		for _, a := range s.agents.List() {
+			sp := a.Spec()
+			if sp.Kind == agent.KindChat || !allow(a.ID()) {
+				continue
+			}
+			agentMap[a.ID()] = sp.Name
+		}
+	}
+	for sc := range s.badges {
+		if sc == ScopeGlobal || !allow(sc) {
+			continue
+		}
+		if s.agents != nil {
+			if a, ok := s.agents.Get(sc); ok && a.Spec().Kind == agent.KindChat {
+				continue
+			}
+		}
+		if _, ok := agentMap[sc]; !ok {
+			agentMap[sc] = sc
+		}
+	}
+
+	// Visible agent scopes for filtered global aggregation (includes caller's own
+	// visible agents if they have badges/counters, never invisible agents).
+	allowedScopes := make([]string, 0, len(agentMap))
+	allowedSeen := map[string]bool{}
+	for aid := range agentMap {
+		allowedScopes = append(allowedScopes, aid)
+		allowedSeen[aid] = true
+	}
+	for sc := range s.badges {
+		if sc != ScopeGlobal && !allowedSeen[sc] && allow(sc) {
+			allowedScopes = append(allowedScopes, sc)
+			allowedSeen[sc] = true
+		}
+	}
+	for sc := range s.counters {
+		if sc != ScopeGlobal && !allowedSeen[sc] && allow(sc) {
+			allowedScopes = append(allowedScopes, sc)
+			allowedSeen[sc] = true
+		}
 	}
 
 	lastSeen := s.prefs["last_seen"]
 	unread := 0
-	if scope == ScopeGlobal {
+	if scope == ScopeGlobal && isAdmin {
 		for _, b := range s.badges[ScopeGlobal] {
 			for _, u := range b.unlocked {
 				if u.At != "" && (lastSeen == "" || u.At > lastSeen) {
@@ -1002,12 +1128,27 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 	earnedCount := 0
 	tiersUnlocked := 0
 	totalXP := 0
+	filteredTiers := map[string]int{}
 
 	for _, d := range Catalog {
 		if scope != ScopeGlobal && d.Scope == ScopeGlobalOnly {
 			continue
 		}
-		v := s.buildBadgeViewLocked(scope, d, pinSet)
+		var v BadgeView
+		if scope == ScopeGlobal && !isAdmin {
+			v = s.buildFilteredBadgeViewLocked(d, allowedScopes, pinSet)
+			filteredTiers[d.ID] = v.Tier
+		} else {
+			v = s.buildBadgeViewLocked(scope, d, pinSet)
+			if visible != nil && len(v.UnlockedTiers) > 0 {
+				for k, u := range v.UnlockedTiers {
+					if u.Agent != "" && !allow(u.Agent) {
+						u.Agent = ""
+						v.UnlockedTiers[k] = u
+					}
+				}
+			}
+		}
 		badges = append(badges, v)
 		tierCounts[v.Tier]++
 		if v.Tier > 0 {
@@ -1017,23 +1158,6 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 		}
 	}
 
-	// Build selectable agents summary
-	agentMap := map[string]string{}
-	if s.agents != nil {
-		for _, a := range s.agents.List() {
-			sp := a.Spec()
-			if sp.Kind != "chat" {
-				agentMap[a.ID()] = sp.Name
-			}
-		}
-	}
-	for sc := range s.badges {
-		if sc != ScopeGlobal {
-			if _, ok := agentMap[sc]; !ok {
-				agentMap[sc] = sc
-			}
-		}
-	}
 	agents := make([]AgentSummary, 0, len(agentMap))
 	for aid, name := range agentMap {
 		axp := 0
@@ -1057,7 +1181,12 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 		return agents[i].Name < agents[j].Name
 	})
 
-	sets := s.setViewsLocked(scope)
+	var sets []SetView
+	if scope == ScopeGlobal && !isAdmin {
+		sets = setViewsFromTiers(filteredTiers)
+	} else {
+		sets = s.setViewsLocked(scope)
+	}
 	setXP := 0
 	for _, sv := range sets {
 		setXP += sv.XP
@@ -1066,7 +1195,7 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 	var quests *QuestBoard
 	title := ""
 	var titles []TitleView
-	if scope == ScopeGlobal {
+	if scope == ScopeGlobal && isAdmin {
 		breakdown.Quests = s.questXPLocked()
 		qb := s.questBoardLocked()
 		quests = &qb
@@ -1077,6 +1206,23 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 	}
 	rank := RankForXP(breakdown.Badges + breakdown.Sets + breakdown.Quests)
 	rank.MaxXP = len(badges)*CumTierXP(MaxTier) + len(sets)*SetXP[MaxTier]
+
+	var journal []JournalEntry
+	if scope == ScopeGlobal && !isAdmin {
+		journal = s.journalForScopesLocked(allowedScopes)
+	} else {
+		journal = s.journalLocked(scope)
+		if visible != nil {
+			filtered := make([]JournalEntry, 0, len(journal))
+			for _, e := range journal {
+				if e.Agent != "" && !allow(e.Agent) {
+					continue
+				}
+				filtered = append(filtered, e)
+			}
+			journal = filtered
+		}
+	}
 
 	return SnapshotResponse{
 		Scope:         scope,
@@ -1095,26 +1241,62 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 		Quests:        quests,
 		Title:         title,
 		Titles:        titles,
-		Journal:       s.journalLocked(scope),
+		Journal:       journal,
 		XPBreakdown:   breakdown,
 	}
 }
 
 // Detail returns one badge's 5-tier progression plus per-agent contribution shares.
 func (s *Service) Detail(badgeID string) (*BadgeDetailResponse, error) {
+	return s.DetailFor(badgeID, nil, true)
+}
+
+// DetailFor returns one badge's progression filtered by caller visibility.
+func (s *Service) DetailFor(badgeID string, visible func(agentID string) bool, isAdmin bool) (*BadgeDetailResponse, error) {
 	d, ok := LookupBadge(badgeID)
 	if !ok {
 		return nil, fmt.Errorf("unknown badge %q", badgeID)
 	}
+	allow := func(id string) bool { return visible == nil || visible(id) }
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	pinned := s.pinnedLocked()
-	pinSet := make(map[string]bool, len(pinned))
-	for _, id := range pinned {
-		pinSet[id] = true
+	pinSet := map[string]bool{}
+	if isAdmin {
+		for _, id := range s.pinnedLocked() {
+			pinSet[id] = true
+		}
 	}
-	view := s.buildBadgeViewLocked(ScopeGlobal, d, pinSet)
+
+	var view BadgeView
+	if isAdmin {
+		view = s.buildBadgeViewLocked(ScopeGlobal, d, pinSet)
+		if visible != nil && len(view.UnlockedTiers) > 0 {
+			for k, u := range view.UnlockedTiers {
+				if u.Agent != "" && !allow(u.Agent) {
+					u.Agent = ""
+					view.UnlockedTiers[k] = u
+				}
+			}
+		}
+	} else {
+		var allowed []string
+		seen := map[string]bool{}
+		for sc := range s.badges {
+			if sc != ScopeGlobal && allow(sc) {
+				allowed = append(allowed, sc)
+				seen[sc] = true
+			}
+		}
+		for sc := range s.counters {
+			if sc != ScopeGlobal && !seen[sc] && allow(sc) {
+				allowed = append(allowed, sc)
+				seen[sc] = true
+			}
+		}
+		view = s.buildFilteredBadgeViewLocked(d, allowed, pinSet)
+	}
 
 	var contribs []AgentContribution
 	if d.Scope == ScopeAgentGlobal && !view.HiddenLocked {
@@ -1128,7 +1310,7 @@ func (s *Service) Detail(badgeID string) (*BadgeDetailResponse, error) {
 		}
 		sum := 0.0
 		for sc, bm := range s.badges {
-			if sc == ScopeGlobal {
+			if sc == ScopeGlobal || !allow(sc) {
 				continue
 			}
 			if b := bm[d.ID]; b != nil && b.progress > 0 {

@@ -247,11 +247,10 @@ func (s *Service) signature(actor string) vcs.Signature {
 // ---------------------------------------------------------------- events
 
 func (s *Service) changed(ev vcs.Event) {
+	if ev.Agent == "" {
+		ev.Agent, _ = actorAgent(ev.Actor)
+	}
 	if s.audit != nil {
-		ag, _ := actorAgent(ev.Actor)
-		if ev.Agent == "" {
-			ev.Agent = ag
-		}
 		s.audit(ev.Type, ev.Actor, ev.Agent, ev.Session, map[string]any{"repo": ev.Repo, "id": ev.ID, "data": ev.Data})
 	}
 	if s.c != nil {

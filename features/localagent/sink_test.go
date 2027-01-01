@@ -177,3 +177,57 @@ func TestHostAccessAutoAllowsAllLocalOperations(t *testing.T) {
 		t.Fatal("host mode unexpectedly entered the approval inbox")
 	}
 }
+
+func TestLocalReplyStreamWaterfallRedactsInjectedSecretsAndFlushesTail(t *testing.T) {
+	r, sink := newSinkForTest(t)
+	ctx := t.Context()
+	const secretBefore = "local-before-secret-91"
+	const secretAfter = "local-after-secret-82"
+	creds := kernel.Use[*credentials.Service](r.h.Root(), credentials.ServiceKey)
+	if err := creds.Set("mem:lb", secretBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.Set("mem:la", secretAfter); err != nil {
+		t.Fatal(err)
+	}
+
+	llm.StreamChunk.Use(r.h.Root(), func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
+		if (ch.Type == "text" || ch.Type == "thinking") && ch.Text != "" {
+			ch.Text += " " + secretBefore
+		}
+		out, err := next(ctx, ch)
+		if err != nil {
+			return out, err
+		}
+		if (out.Type == "text" || out.Type == "thinking") && out.Text != "" {
+			out.Text += " [ok] " + secretAfter
+		}
+		return out, nil
+	})
+
+	var thinking, text strings.Builder
+	agentloop.Stream.Listen(r.h.Root(), func(e agentloop.StreamEvent) {
+		if strings.Contains(e.Chunk.Text, secretBefore) || strings.Contains(e.Chunk.Text, secretAfter) {
+			t.Errorf("unredacted secret reached localagent StreamEvent: %+v", e.Chunk)
+		}
+		switch e.Chunk.Type {
+		case "thinking":
+			thinking.WriteString(e.Chunk.Text)
+		case "text":
+			text.WriteString(e.Chunk.Text)
+		}
+	})
+
+	sink.emitThinking(ctx, "Thinking Bear")
+	sink.emitText(ctx, "Answer ---")
+	if _, err := sink.finalize(ctx, "", "", llm.Usage{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(thinking.String(), "Bear") || !strings.Contains(thinking.String(), "[ok]") {
+		t.Fatalf("thinking tail/transform missing: %q", thinking.String())
+	}
+	if !strings.Contains(text.String(), "---") || !strings.Contains(text.String(), "[ok]") {
+		t.Fatalf("text tail/transform missing: %q", text.String())
+	}
+}

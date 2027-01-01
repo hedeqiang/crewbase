@@ -3,27 +3,36 @@ package teams_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/capabilities/subagent"
+	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/achievements"
+	"github.com/hedeqiang/crewbase/features/agentdocs"
 	"github.com/hedeqiang/crewbase/features/api"
 	"github.com/hedeqiang/crewbase/features/channel"
+	"github.com/hedeqiang/crewbase/features/computertools"
 	"github.com/hedeqiang/crewbase/features/console"
 	"github.com/hedeqiang/crewbase/features/devices"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/git"
+	"github.com/hedeqiang/crewbase/features/mcp"
 	"github.com/hedeqiang/crewbase/features/members"
 	"github.com/hedeqiang/crewbase/features/primary"
 	"github.com/hedeqiang/crewbase/features/router"
@@ -616,5 +625,457 @@ func TestMessageSessionMustBeReachable(t *testing.T) {
 	}
 	if code, _ := e.do(t, bobTok, "POST", "/api/agents/pub/messages", map[string]any{"text": "hi", "session": pubAgent.Spec().Session}); code != 200 {
 		t.Errorf("bob in the agent's own conversation: %d", code)
+	}
+}
+
+// H1: Owner must not bypass personal chat isolation through /api/sessions/{id}
+// or /api/approvals/{callId}.
+func TestOwnerIsolatedFromOtherPeoplesChatSessionsAndApprovals(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bobTok := e.member(t, "Bob", "member")
+	_, bobChat := e.do(t, bobTok, "POST", "/api/agents", map[string]any{"kind": "chat"})
+	bobAgentID := bobChat["id"].(string)
+	bobSessID := bobChat["session"].(string)
+
+	// Bob forks his own personal chat
+	code, forked := e.do(t, bobTok, "POST", "/api/sessions/"+bobSessID+"/fork", map[string]any{"title": "Bob branch"})
+	if code != 200 {
+		t.Fatalf("bob fork: %d %v", code, forked)
+	}
+	bobForkID := forked["meta"].(map[string]any)["id"].(string)
+
+	// Owner cannot reach Bob's chat agent, session events, fork, or delete Bob's fork
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/agents/" + bobAgentID},
+		{"GET", "/api/sessions/" + bobSessID + "/events"},
+		{"POST", "/api/sessions/" + bobSessID + "/fork"},
+		{"DELETE", "/api/sessions/" + bobForkID},
+	} {
+		if code, out := e.do(t, tok, tc.method, tc.path, map[string]any{}); code != 404 {
+			t.Errorf("owner %s %s: got %d want 404 (%v)", tc.method, tc.path, code, out)
+		}
+	}
+
+	// Register a pending approval belonging to Bob's personal chat session
+	in := kernel.Use[*approval.Inbox](e.h.Root(), approval.InboxKey)
+	waitCh := make(chan approval.Decision, 1)
+	go func() {
+		d, _ := in.Respond(t.Context(), approval.Request{
+			CallID:   "bob-chat-call",
+			Agent:    bobAgentID,
+			Session:  bobSessID,
+			Tool:     "shell",
+			Category: "read",
+		})
+		waitCh <- d
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(in.Pending()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(in.Pending()) == 0 {
+		t.Fatal("pending approval did not appear")
+	}
+
+	// Owner cannot see or decide Bob's chat approval
+	if code, out := e.do(t, tok, "POST", "/api/approvals/bob-chat-call", map[string]any{"outcome": "allowed-once"}); code != 404 {
+		t.Fatalf("owner decided bob's chat approval: %d %v", code, out)
+	}
+	// Bob can decide his own approval
+	if code, out := e.do(t, bobTok, "POST", "/api/approvals/bob-chat-call", map[string]any{"outcome": "allowed-once"}); code != 200 {
+		t.Fatalf("bob decided own chat approval: %d %v", code, out)
+	}
+	select {
+	case d := <-waitCh:
+		if d.Outcome != approval.OutcomeAllowedOnce {
+			t.Fatalf("unexpected outcome: %+v", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval did not resolve")
+	}
+}
+
+// H1: GET /api/achievements (including ?scope=) and GET /api/achievements/{id}
+// must filter invisible private-team and personal-chat agents for mobile,
+// viewer, and owner callers.
+func TestAchievementsAccessControl(t *testing.T) {
+	root := t.TempDir()
+	e := astart(t, root)
+	if _, err := e.h.Load(achievements.Plugin, kernel.LoadOptions{Config: map[string]any{"dir": root}}); err != nil {
+		t.Fatal(err)
+	}
+	_, bobTok := e.member(t, "Bob", "member")
+	_, viewerTok := e.member(t, "Val", "viewer")
+
+	_, pub := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Public", "visibility": "public"})
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Secret", "visibility": "private"})
+	_, pubAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "PubAg", "team": pub["id"]})
+	_, secAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "SecAg", "team": priv["id"]})
+	_, bobChat := e.do(t, bobTok, "POST", "/api/agents", map[string]any{"kind": "chat"})
+
+	pubID, secID, bobChatID := pubAg["id"].(string), secAg["id"].(string), bobChat["id"].(string)
+
+	ach := kernel.Use[*achievements.Service](e.h.Root(), achievements.ServiceKey)
+	ach.Record(achievements.CustomEvent{AgentID: pubID, Metric: "pty_sessions", Delta: 1})
+	ach.Record(achievements.CustomEvent{AgentID: secID, Metric: "pty_sessions", Delta: 5})
+	ach.Record(achievements.CustomEvent{AgentID: bobChatID, Metric: "pty_sessions", Delta: 3})
+
+	// Wait for the async achievements worker to apply all 3 events.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if det, err := ach.Detail("pty_pilot"); err == nil && det.Badge.Progress >= 9 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Non-admin (member & viewer) cannot inspect private agent scope.
+	for name, token := range map[string]string{"bob": bobTok, "viewer": viewerTok} {
+		for _, q := range []string{"?scope=" + secID, "?scope=agent:" + secID} {
+			if code, _ := e.do(t, token, "GET", "/api/achievements"+q, nil); code != 404 {
+				t.Errorf("%s GET /api/achievements%s: got %d want 404", name, q, code)
+			}
+		}
+		// Global snapshot hides SecAg and omits private-team activity / quests.
+		code, snap := e.do(t, token, "GET", "/api/achievements", nil)
+		if code != 200 {
+			t.Fatalf("%s GET /api/achievements: %d", name, code)
+		}
+		raw, _ := json.Marshal(snap)
+		if strings.Contains(string(raw), secID) || strings.Contains(string(raw), "SecAg") {
+			t.Errorf("%s global snapshot leaked private agent: %s", name, raw)
+		}
+		if snap["quests"] != nil {
+			t.Errorf("%s non-admin should not receive workspace quests: %v", name, snap["quests"])
+		}
+		// Public scope snapshot also filters its agent list.
+		code, pSnap := e.do(t, token, "GET", "/api/achievements?scope="+pubID, nil)
+		if code != 200 {
+			t.Fatalf("%s GET /api/achievements?scope=%s: %d", name, pubID, code)
+		}
+		pRaw, _ := json.Marshal(pSnap)
+		if strings.Contains(string(pRaw), secID) || strings.Contains(string(pRaw), "SecAg") {
+			t.Errorf("%s public-scope snapshot leaked private agent: %s", name, pRaw)
+		}
+		// Badge detail omits private contributors and their progress.
+		code, det := e.do(t, token, "GET", "/api/achievements/pty_pilot", nil)
+		if code != 200 {
+			t.Fatalf("%s GET /api/achievements/pty_pilot: %d", name, code)
+		}
+		dRaw, _ := json.Marshal(det)
+		if strings.Contains(string(dRaw), secID) || strings.Contains(string(dRaw), "SecAg") {
+			t.Errorf("%s badge detail leaked private agent: %s", name, dRaw)
+		}
+		badge := det["badge"].(map[string]any)
+		if prog := badge["progress"].(float64); prog >= 5 {
+			t.Errorf("%s badge progress leaked private agent count: got %v", name, prog)
+		}
+	}
+
+	// Viewer also cannot see Bob's personal chat.
+	if code, _ := e.do(t, viewerTok, "GET", "/api/achievements?scope="+bobChatID, nil); code != 404 {
+		t.Errorf("viewer accessed bob's chat achievements: %d", code)
+	}
+
+	// Owner cannot inspect Bob's personal chat in scope or contributors, while seeing SecAg.
+	if code, _ := e.do(t, tok, "GET", "/api/achievements?scope="+bobChatID, nil); code != 404 {
+		t.Errorf("owner accessed bob's chat achievements: %d", code)
+	}
+	code, ownerDet := e.do(t, tok, "GET", "/api/achievements/pty_pilot", nil)
+	if code != 200 {
+		t.Fatalf("owner detail: %d", code)
+	}
+	oRaw, _ := json.Marshal(ownerDet)
+	if strings.Contains(string(oRaw), bobChatID) {
+		t.Errorf("owner detail leaked bob's personal chat: %s", oRaw)
+	}
+	if !strings.Contains(string(oRaw), secID) {
+		t.Errorf("owner detail should include SecAg: %s", oRaw)
+	}
+}
+
+// H1: GET /api/agentdocs filters identities to visible agents and
+// GET /api/agentdocs/page denies non-admin / viewer devices from borrowing the
+// host's stored admin docs credentials.
+func TestAgentDocsAccessControl(t *testing.T) {
+	fakeDocs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/me":
+			fmt.Fprint(w, `{"user":{"id":"admin","name":"admin","kind":"agent"},"workspaces":[{"id":"ws1","name":"Docs","role":"owner"}]}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/workspaces/ws1/agents":
+			fmt.Fprint(w, `{"agents":[]}`)
+		case r.Method == "POST" && r.URL.Path == "/api/v1/workspaces/ws1/agents":
+			var b struct{ Name, Scope string }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			w.WriteHeader(201)
+			fmt.Fprintf(w, `{"agent":{"id":"id-%s","name":%q,"scope":%q},"token":"oad_%s"}`, b.Name, b.Name, b.Scope, b.Name)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/pages/secret1":
+			fmt.Fprint(w, `{"kind":"page","id":"secret1","title":"Top Secret"}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/pages/secret1/content":
+			fmt.Fprint(w, `{"markdown":"confidential","total":1}`)
+		default:
+			w.WriteHeader(200)
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer fakeDocs.Close()
+
+	root := t.TempDir()
+	e := astart(t, root)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{credentials.Plugin, map[string]any{"root": root}},
+		{mcp.Plugin, map[string]any{"dir": root}},
+		{agentdocs.Plugin, map[string]any{"dir": root}},
+		{agentdocs.APIPlugin, nil},
+	} {
+		if _, err := e.h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+
+	_, adminTok := e.member(t, "Ann", "admin")
+	_, bobTok := e.member(t, "Bob", "member")
+	_, viewerTok := e.member(t, "Val", "viewer")
+
+	// Owner-paired mobile and viewer devices (not tied to a member record).
+	pairMob, err := e.ds.StartPairing("mobile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerMob, err := e.ds.Redeem(pairMob.Code, "Owner Phone", "ios", "lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairView, err := e.ds.StartPairing("viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerView, err := e.ds.Redeem(pairView.Code, "Wall Screen", "web", "lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, pub := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Public", "visibility": "public"})
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Secret", "visibility": "private"})
+	_, pubAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "PubDoc", "team": pub["id"]})
+	_, secAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "SecDoc", "team": priv["id"]})
+	pubID, secID := pubAg["id"].(string), secAg["id"].(string)
+
+	svc := kernel.Use[*agentdocs.Service](e.h.Root(), agentdocs.ServiceKey)
+	if _, err := svc.Connect(context.Background(), agentdocs.ConnectRequest{
+		URL:    fakeDocs.URL,
+		Token:  "oad_admin",
+		Agents: []string{pubID, secID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /api/agentdocs filters identities and settings.agents for non-admins.
+	for name, token := range map[string]string{"bob": bobTok, "viewer": viewerTok} {
+		code, st := e.do(t, token, "GET", "/api/agentdocs", nil)
+		if code != 200 {
+			t.Fatalf("%s GET /api/agentdocs: %d", name, code)
+		}
+		raw, _ := json.Marshal(st)
+		if strings.Contains(string(raw), secID) || strings.Contains(string(raw), "SecDoc") {
+			t.Errorf("%s /api/agentdocs leaked private agent: %s", name, raw)
+		}
+		if !strings.Contains(string(raw), pubID) {
+			t.Errorf("%s /api/agentdocs should include visible agent %s: %s", name, pubID, raw)
+		}
+	}
+
+	// GET /api/agentdocs/page allows host owner/admin (non-viewer) and blocks members/viewers.
+	pagePath := "/api/agentdocs/page?url=" + fakeDocs.URL + "/p/secret1"
+	for name, tc := range map[string]struct {
+		token string
+		want  int
+	}{
+		"owner-desktop": {tok, 200},
+		"owner-mobile":  {ownerMob.Token, 200},
+		"host-admin":    {adminTok, 200},
+		"member":        {bobTok, 403},
+		"viewer-member": {viewerTok, 403},
+		"viewer-device": {ownerView.Token, 403},
+	} {
+		code, out := e.do(t, tc.token, "GET", pagePath, nil)
+		if code != tc.want {
+			t.Errorf("%s GET %s: got %d want %d (%v)", name, pagePath, code, tc.want, out)
+		}
+	}
+}
+
+// H2: SSE filtering for achievement.unlocked, agent.deleted, git.changed,
+// and computer.state across desktop owner, owner mobile, and mobile member.
+func TestSSEEventFilteringHardening(t *testing.T) {
+	root := t.TempDir()
+	e := astart(t, root)
+	if err := e.h.Root().Provide(computertools.ServiceKey, (*computertools.Service)(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{achievements.Plugin, map[string]any{"dir": root}},
+		{git.Plugin, map[string]any{"dir": root}},
+		{git.APIPlugin, nil},
+		{computertools.APIPlugin, nil},
+	} {
+		if _, err := e.h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+
+	_, bobTok := e.member(t, "Bob", "member")
+	pairMob, err := e.ds.StartPairing("mobile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerMob, err := e.ds.Redeem(pairMob.Code, "Owner Phone", "ios", "lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pub := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Public", "visibility": "public"})
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Secret", "visibility": "private"})
+	_, pubAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "PubSSE", "team": pub["id"]})
+	_, secAg := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "SecSSE", "team": priv["id"]})
+	_, bobChat := e.do(t, bobTok, "POST", "/api/agents", map[string]any{"kind": "chat"})
+	pubID, secID, bobChatID := pubAg["id"].(string), secAg["id"].(string), bobChat["id"].(string)
+
+	type sseFrame struct{ event, data string }
+	subscribe := func(token string) (<-chan sseFrame, func()) {
+		req, _ := http.NewRequest("GET", e.base+"/api/events", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := make(chan sseFrame, 128)
+		go func() {
+			defer close(ch)
+			sc := bufio.NewScanner(resp.Body)
+			var cur sseFrame
+			for sc.Scan() {
+				line := sc.Text()
+				if strings.HasPrefix(line, "event: ") {
+					cur.event = strings.TrimPrefix(line, "event: ")
+				} else if strings.HasPrefix(line, "data: ") {
+					cur.data = strings.TrimPrefix(line, "data: ")
+				} else if line == "" && cur.event != "" {
+					ch <- cur
+					cur = sseFrame{}
+				}
+			}
+		}()
+		// consume initial hello
+		<-ch
+		return ch, func() { resp.Body.Close() }
+	}
+
+	ownerSSE, closeOwner := subscribe(tok)
+	defer closeOwner()
+	ownerMobSSE, closeOwnerMob := subscribe(ownerMob.Token)
+	defer closeOwnerMob()
+	bobSSE, closeBob := subscribe(bobTok)
+	defer closeBob()
+
+	// 1. computer.state is desktop/admin-only.
+	computertools.Changed.Emit(e.h.Root(), computertools.State{
+		Live: []computertools.Live{{Agent: secID, App: "com.apple.Terminal", Action: "type"}},
+	})
+	// 2. git.changed omits local repo path and filters private agent.
+	vcs.Changed.Emit(e.h.Root(), vcs.Event{Type: "git/commit", Repo: "/private/secret/repo/path", ID: "sha-sec", Agent: secID})
+	vcs.Changed.Emit(e.h.Root(), vcs.Event{Type: "git/commit", Repo: "/private/pub/repo/path", ID: "sha-pub", Agent: pubID})
+	// 3. achievement.unlocked filters private agent and carries both agentId and agent.
+	hub := kernel.Use[*gateway.Gateway](e.h.Root(), gateway.ServiceKey).Hub()
+	hub.Publish("achievement.unlocked", achievements.UnlockEvent{
+		Kind: achievements.KindBadge, Scope: achievements.ScopeGlobal, BadgeID: "pty_pilot",
+		NewTier: 1, AgentID: secID, Agent: secID, At: "2026-12-10T00:00:00Z",
+	})
+	hub.Publish("achievement.unlocked", achievements.UnlockEvent{
+		Kind: achievements.KindBadge, Scope: achievements.ScopeGlobal, BadgeID: "pty_pilot",
+		NewTier: 1, AgentID: pubID, Agent: pubID, At: "2026-12-10T00:00:01Z",
+	})
+	// 4. agent.deleted filters private team agent and personal chat.
+	agents := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	if err := agents.Delete(secID); err != nil {
+		t.Fatal(err)
+	}
+	if err := agents.Delete(bobChatID); err != nil {
+		t.Fatal(err)
+	}
+	if err := agents.Delete(pubID); err != nil {
+		t.Fatal(err)
+	}
+
+	collectUntil := func(name string, ch <-chan sseFrame) []sseFrame {
+		var seen []sseFrame
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case f := <-ch:
+				seen = append(seen, f)
+				if f.event == "agent.deleted" && strings.Contains(f.data, pubID) {
+					return seen
+				}
+			case <-deadline:
+				t.Fatalf("%s timed out waiting for pub agent.deleted; saw %+v", name, seen)
+			}
+		}
+	}
+
+	bobSeen := collectUntil("bob", bobSSE)
+	var sawBobPubGit, sawBobPubAch, sawBobOwnChatDel bool
+	for _, f := range bobSeen {
+		if f.event == "computer.state" {
+			t.Errorf("bob received computer.state: %+v", f)
+		}
+		if strings.Contains(f.data, secID) || strings.Contains(f.data, "/private/secret/repo/path") || strings.Contains(f.data, "/private/pub/repo/path") {
+			t.Errorf("bob received leaked private/repo data in %s: %s", f.event, f.data)
+		}
+		if f.event == "git.changed" && strings.Contains(f.data, "sha-pub") {
+			sawBobPubGit = true
+		}
+		if f.event == "achievement.unlocked" && strings.Contains(f.data, pubID) {
+			if !strings.Contains(f.data, `"agentId":"`+pubID+`"`) || !strings.Contains(f.data, `"agent":"`+pubID+`"`) {
+				t.Errorf("achievement.unlocked missing agentId/agent keys: %s", f.data)
+			}
+			sawBobPubAch = true
+		}
+		if f.event == "agent.deleted" && strings.Contains(f.data, bobChatID) {
+			sawBobOwnChatDel = true
+		}
+	}
+	if !sawBobPubGit || !sawBobPubAch || !sawBobOwnChatDel {
+		t.Errorf("bob missing expected visible events: pubGit=%v pubAch=%v ownChatDel=%v (all=%+v)",
+			sawBobPubGit, sawBobPubAch, sawBobOwnChatDel, bobSeen)
+	}
+
+	ownerMobSeen := collectUntil("owner-mobile", ownerMobSSE)
+	for _, f := range ownerMobSeen {
+		if f.event == "computer.state" {
+			t.Errorf("owner mobile received desktop-only computer.state: %+v", f)
+		}
+	}
+
+	ownerSeen := collectUntil("owner-desktop", ownerSSE)
+	var sawOwnerComp, sawOwnerSecDel bool
+	for _, f := range ownerSeen {
+		if f.event == "agent.deleted" && strings.Contains(f.data, bobChatID) {
+			t.Errorf("owner received bob's personal chat deletion: %+v", f)
+		}
+		if f.event == "computer.state" {
+			sawOwnerComp = true
+		}
+		if f.event == "agent.deleted" && strings.Contains(f.data, secID) {
+			sawOwnerSecDel = true
+		}
+	}
+	if !sawOwnerComp || !sawOwnerSecDel {
+		t.Errorf("owner missing expected events: computer=%v secDel=%v", sawOwnerComp, sawOwnerSecDel)
 	}
 }

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-
 	"strconv"
+	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -14,6 +14,35 @@ import (
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
+
+type accessChecker interface {
+	Agent(deviceID string, a *agent.Agent) bool
+}
+
+type adminChecker interface {
+	Admin(deviceID string) bool
+}
+
+func resolveAccess(c *kernel.Context, agents *agent.Registry, r *gateway.Request) (visible func(string) bool, isAdmin bool) {
+	acc, hasAcc := kernel.Lookup[accessChecker](c, "access")
+	adm, hasAdm := kernel.Lookup[adminChecker](c, "access")
+	if !hasAcc {
+		if r.Device == "viewer" {
+			return nil, false
+		}
+		return nil, true
+	}
+	isAdmin = hasAdm && adm.Admin(r.DeviceID) && r.Device != "viewer"
+	return func(agentID string) bool {
+		if agents != nil {
+			if a, ok := agents.Get(agentID); ok {
+				return acc.Agent(r.DeviceID, a)
+			}
+		}
+		// Unknown/deleted agents are visible only to host admins.
+		return isAdmin
+	}, isAdmin
+}
 
 // Config configures @crewbase/achievements.
 type Config struct {
@@ -64,7 +93,16 @@ var Plugin = kernel.Register(kernel.Spec{
 			Devices: []string{"mobile"},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				scope := r.HTTP.URL.Query().Get("scope")
-				return svc.Snapshot(scope), nil
+				norm := scope
+				if norm == "" || norm == "all" {
+					norm = ScopeGlobal
+				}
+				norm = strings.TrimPrefix(norm, "agent:")
+				vis, isAdmin := resolveAccess(c, agents, r)
+				if norm != ScopeGlobal && vis != nil && !vis(norm) {
+					return nil, gateway.NotFound()
+				}
+				return svc.SnapshotFor(norm, vis, isAdmin), nil
 			},
 		})
 		gw.Handle(c, gateway.Route{
@@ -72,7 +110,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			Path:    "/api/achievements/{id}",
 			Devices: []string{"mobile"},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				det, err := svc.Detail(r.Params["id"])
+				vis, isAdmin := resolveAccess(c, agents, r)
+				det, err := svc.DetailFor(r.Params["id"], vis, isAdmin)
 				if err != nil {
 					return nil, gateway.NotFound()
 				}

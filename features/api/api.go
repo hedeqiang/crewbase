@@ -210,20 +210,76 @@ func bridgeEvents(c *kernel.Context, hub *gateway.Hub, agents *agent.Registry) {
 	// last one on the wire is the agent as it is now (a view read before
 	// a claim but sent after it left the queue on screen wrong)
 	var viewMu sync.Mutex
+	type agentScope struct {
+		team  string
+		owner string // non-empty for personal chats / primary assistant
+	}
+	scopes := map[string]agentScope{}
+	recordScope := func(a *agent.Agent) {
+		sp := a.Spec()
+		visited := map[string]bool{a.ID(): true}
+		for cur := sp; cur.Ephemeral && cur.Parent != "" && len(visited) <= 16; {
+			if visited[cur.Parent] {
+				break
+			}
+			visited[cur.Parent] = true
+			p, ok := agents.Get(cur.Parent)
+			if !ok {
+				if prev, known := scopes[cur.Parent]; known {
+					scopes[a.ID()] = prev
+					return
+				}
+				break
+			}
+			cur = p.Spec()
+			sp = cur
+		}
+		if sp.Primary || sp.Kind == agent.KindChat {
+			owner := sp.Owner
+			if owner == "" {
+				owner = "owner"
+			}
+			scopes[a.ID()] = agentScope{owner: owner}
+			return
+		}
+		scopes[a.ID()] = agentScope{team: sp.TeamID()}
+	}
+	for _, a := range agents.List() {
+		recordScope(a)
+	}
 	publishAgent := func(id string) {
 		viewMu.Lock()
 		defer viewMu.Unlock()
 		if a, ok := agents.Get(id); ok {
+			recordScope(a)
 			hub.Publish("agent.updated", view(a))
 		}
 	}
 	agent.QueueChanged.Listen(c, publishAgent)
 	agent.Updated.Listen(c, func(s agent.Spec) { publishAgent(s.ID) })
 	agent.Created.Listen(c, func(_ context.Context, a *agent.Agent) (struct{}, error) {
-		hub.Publish("agent.updated", view(a))
+		viewMu.Lock()
+		recordScope(a)
+		v := view(a)
+		viewMu.Unlock()
+		hub.Publish("agent.updated", v)
 		return struct{}{}, nil
 	})
-	agent.Deleted.Listen(c, func(id string) { hub.Publish("agent.deleted", map[string]string{"id": id}) })
+	agent.Deleted.Listen(c, func(id string) {
+		viewMu.Lock()
+		sc, ok := scopes[id]
+		delete(scopes, id)
+		viewMu.Unlock()
+		payload := map[string]string{"id": id}
+		if ok {
+			if sc.owner != "" {
+				payload["owner"] = sc.owner
+			} else if sc.team != "" {
+				payload["team"] = sc.team
+			}
+		}
+		hub.Publish("agent.deleted", payload)
+	})
 	agentloop.Stream.Listen(c, func(e agentloop.StreamEvent) { hub.Publish("agent.stream", e) })
 	approval.Changed.Listen(c, func(struct{}) { hub.Publish("approvals.changed", struct{}{}) })
 	llm.AdaptersChanged.Listen(c, func(struct{}) { hub.Publish("models.changed", struct{}{}) })
