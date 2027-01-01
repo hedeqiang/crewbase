@@ -562,3 +562,110 @@ func TestPreviewPrefetchScopedToRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeToolSearchPromotesUIRequestedTools(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	e.register(coreTools(2)...)
+	e.register(fixture(t)...)
+	uiNames := []struct{ name, group string }{
+		{"preview_open", "preview"},
+		{"show_page", "preview"},
+		{"browser_open", "browser"},
+		{"browser_act_batch", "browser"},
+		{"computer_observe", "computer"},
+		{"computer_act", "computer"},
+	}
+	uiTools := coreTools(len(uiNames))
+	for i, u := range uiNames {
+		uiTools[i].Name, uiTools[i].Group, uiTools[i].Load = u.name, u.group, tools.LoadDeferred
+	}
+	e.register(uiTools...)
+
+	m := mock.New("native-ui", 200000)
+	if err := e.llms.Register(e.h.Root(), nativeSearcher{m}); err != nil {
+		t.Fatal(err)
+	}
+	ad, _ := e.llms.Get("native-ui")
+	planner := kernel.Use[agentloop.ToolPlanner](e.h.Root(), agentloop.ToolPlannerKey)
+
+	findTool := func(ts []llm.ToolSchema, name string) (llm.ToolSchema, bool) {
+		for _, s := range ts {
+			if s.Name == name {
+				return s, true
+			}
+		}
+		return llm.ToolSchema{}, false
+	}
+
+	const wantTotal = 2 + 150 + 6
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		msg      session.UserMessage
+		promoted []string
+	}{
+		{
+			name:     "preview keyword promotes preview tools",
+			mode:     "",
+			msg:      session.UserMessage{Text: "帮我做一个交互页面预览 dashboard"},
+			promoted: []string{"preview_open", "show_page"},
+		},
+		{
+			name:     "browser keyword promotes browser tools",
+			mode:     "",
+			msg:      session.UserMessage{Text: "用浏览器检查这个站点"},
+			promoted: []string{"browser_open", "browser_act_batch"},
+		},
+		{
+			name:     "computer use promotes computer tools",
+			mode:     "",
+			msg:      session.UserMessage{Text: "操作桌面应用"},
+			promoted: []string{"computer_observe", "computer_act"},
+		},
+		{
+			name:     "plain message keeps all UI tools deferred",
+			mode:     "",
+			msg:      session.UserMessage{Text: "你好"},
+			promoted: nil,
+		},
+		{
+			name:     "DeferAlways keeps UI tools deferred instead of dropping them",
+			mode:     tools.DeferAlways,
+			msg:      session.UserMessage{Text: "帮我预览网页并用浏览器打开"},
+			promoted: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := e.agents.Create(agent.Spec{
+				Name:       tc.name,
+				ToolSearch: tc.mode,
+				Models:     []llm.ModelRef{{Provider: "native-ui", Model: "default"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss, _ := a.Session()
+			msg := tc.msg
+			msg.To = a.ID()
+			ss.MustAppend(session.TypeUserMessage, "", msg)
+
+			got := planner.PlannedTools(a, ss, ad, "default", 200000)
+			if len(got) != wantTotal {
+				t.Fatalf("total tools = %d, want %d (dropped tools?)", len(got), wantTotal)
+			}
+			for _, u := range uiNames {
+				s, ok := findTool(got, u.name)
+				if !ok {
+					t.Fatalf("UI tool %s missing from native plan", u.name)
+				}
+				wantDeferred := !slices.Contains(tc.promoted, u.name)
+				if s.Deferred != wantDeferred {
+					t.Errorf("tool %s: Deferred=%v, want %v", u.name, s.Deferred, wantDeferred)
+				}
+			}
+			if s, ok := findTool(got, "notion__API_post_page"); !ok || !s.Deferred {
+				t.Errorf("non-UI deferred tool: found=%v deferred=%v", ok, s.Deferred)
+			}
+		})
+	}
+}

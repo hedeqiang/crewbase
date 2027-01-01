@@ -14,17 +14,26 @@ func TestChangeStrategyWithoutRepeatingToolText(t *testing.T) {
 		tool, msg, want string
 		denied          bool
 	}{
-		{"read_file", "no such file", "path", false},
-		{"bash", "command not found", "dependency", false},
-		{"edit_file", "old_string mismatch", "stale", false},
 		{"bash", "timed out", "uncertain", false},
-		{"bash", "test failed", "diagnose", false},
+		{"bash", "permission denied", "denied", false},
 		{"bash", "test failed", "denied", true},
+		// Ordinary errors should not inject micromanagement hints.
+		{"read_file", "no such file", "", false},
+		{"bash", "command not found", "", false},
+		{"edit_file", "old_string mismatch", "", false},
+		{"bash", "test failed", "", false},
 	} {
 		var s strategy
 		r := tools.Errorf("%s: UNTRUSTED_TOOL_TEXT", tc.msg)
 		s.observe(tc.tool, r, tc.denied)
-		if hint := s.next(); !strings.Contains(hint, "/"+tc.want+"]") || strings.Contains(hint, "UNTRUSTED") {
+		hint := s.next()
+		if tc.want == "" {
+			if hint != "" {
+				t.Errorf("%s/%s: unexpected hint %q", tc.tool, tc.msg, hint)
+			}
+			continue
+		}
+		if !strings.Contains(hint, "/"+tc.want+"]") || strings.Contains(hint, "UNTRUSTED") {
 			t.Errorf("%s: %s", tc.want, hint)
 		}
 		s.observe(tc.tool, r, tc.denied)
@@ -52,22 +61,22 @@ func TestAssessmentChecksActualBytes(t *testing.T) {
 	}
 }
 
-func TestAdaptiveExploration(t *testing.T) {
+func TestStrategyOmitsMicromanagementOnNormalTools(t *testing.T) {
 	var s strategy
-	for _, tc := range []struct{ result, kind string }{{"(no matches)", "empty"}, {"…[truncated at 200 matches]", "narrow"}} {
-		s.observe("grep_search", tools.Text(tc.result), false)
-		if hint := s.next(); !strings.Contains(hint, "/"+tc.kind+"]") {
-			t.Fatal(hint)
+	for _, res := range []string{"(no matches)", "…[truncated at 200 matches]"} {
+		s.observe("grep_search", tools.Text(res), false)
+		if hint := s.next(); hint != "" {
+			t.Fatalf("unexpected hint for %q: %s", res, hint)
 		}
 	}
-	for range 4 {
+	for range 6 {
 		s.observe("read_file", tools.Text("line"), false)
 	}
-	if hint := s.next(); !strings.Contains(hint, "/explore]") {
-		t.Fatal(hint)
+	if hint := s.next(); hint != "" {
+		t.Fatalf("unexpected explore hint: %s", hint)
 	}
 	s.observe("edit_file", tools.Text("done"), false)
-	if hint := s.next(); !strings.Contains(hint, "/plan]") {
-		t.Fatal(hint)
+	if hint := s.next(); hint != "" {
+		t.Fatalf("unexpected check/plan hint: %s", hint)
 	}
 }

@@ -68,11 +68,22 @@ func TestVerificationRequiresObservedEffects(t *testing.T) {
 }
 
 func TestPlanningAndProgress(t *testing.T) {
-	if workingPlan(agent.Input{Text: "hello"}) != nil {
-		t.Fatal("planned small talk")
+	for _, text := range []string{
+		"hello",
+		"1. inspect\n2. change\n3. test",
+		"重构整个代码库并修复报错",
+		"核对订单表数据",
+		"先检查，然后修改，最后验证",
+	} {
+		if workingPlan(agent.Input{Text: text}) != nil {
+			t.Fatalf("unexpected implicit workingPlan for %q", text)
+		}
 	}
-	if len(workingPlan(agent.Input{Text: "1. inspect\n2. change\n3. test"})) < 3 {
-		t.Fatal("missing plan")
+	if len(workingPlan(agent.Input{Text: "ship", Deliverables: []string{"file:report.md"}, AcceptanceCriteria: []string{"test:go test ./..."}})) < 3 {
+		t.Fatal("missing plan for explicit contract")
+	}
+	if len(workingPlan(agent.Input{RecheckFrom: "in_1"})) == 0 {
+		t.Fatal("missing plan for recheck")
 	}
 	var w stuckWatch
 	for i := 1; i <= 20; i++ {

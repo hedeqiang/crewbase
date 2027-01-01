@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -50,46 +49,22 @@ type Verifier interface {
 	Verify(context.Context, agent.Input, string, []session.Event) Verification
 }
 
-var codeWork = regexp.MustCompile(`(?i)重构|代码库|跨模块|修复.{0,20}(报错|崩溃|故障)|\b(refactor|codebase|regression|debug|migrate)\b`)
-var dataWork = regexp.MustCompile(`(?i)对账|核算|核对.{0,30}(表|数据|订单)|\b(reconcile|reconciliation|aggregate)\b`)
-
-// Build a turn-local checklist, separate from a person's approved board.
-// Reference numbered user items instead of copying their bodies into events.
+// workingPlan builds a turn-local checklist only when the input carries
+// explicit machine-checkable deliverables, acceptance criteria, or a recheck
+// scope. Ordinary requests rely on the model's own planning (or task_plan).
 func workingPlan(in agent.Input) []string {
+	if in.RecheckFrom == "" && len(in.AcceptanceCriteria)+len(in.Deliverables) == 0 {
+		return nil
+	}
 	var steps []string
-	for _, line := range strings.Split(in.Text, "\n") {
-		line = strings.TrimSpace(line)
-		if len(line) > 2 && (strings.HasPrefix(line, "- ") || line[0] >= '1' && line[0] <= '9' && strings.ContainsAny(line[1:2], ".)")) {
-			steps = append(steps, fmt.Sprintf("Complete request item %d", len(steps)+1))
-			if len(steps) == 16 {
-				steps = append(steps, "Finish remaining list items")
-				break
-			}
-		}
-	}
-	explicit := len(in.AcceptanceCriteria)+len(in.Deliverables) > 0
-	if len(steps) < 3 && !explicit {
-		switch {
-		case discussion.MatchString(in.Text):
-			return nil
-		case codeWork.MatchString(in.Text):
-			steps = []string{"Locate project guidance, affected symbols, callers and existing tests", "Confirm the failure or baseline, then update the relevant implementation", "Run the narrowest reproducer and check the surrounding behavior"}
-		case dataWork.MatchString(in.Text):
-			steps = []string{"Locate the source records and inspect units and exclusions", "Compute the requested result from source rows", "Reconcile independently and check any requested output"}
-		case strings.Contains(in.Text, "然后") && strings.Contains(in.Text, "最后") || strings.Count(strings.ToLower(in.Text), " then ") >= 2:
-			steps = []string{"Check prerequisites for the first action", "Apply requested changes in sequence", "Check the resulting state"}
-		default:
-			return nil
-		}
-	}
-	if len(steps) == 0 {
-		steps = append(steps, "Perform the requested task")
-	}
 	for i := range in.Deliverables {
 		steps = append(steps, fmt.Sprintf("Produce deliverable %d", i+1))
 	}
 	for i := range in.AcceptanceCriteria {
 		steps = append(steps, fmt.Sprintf("Verify acceptance criterion %d against evidence", i+1))
+	}
+	if len(steps) == 0 {
+		steps = append(steps, "Address the missing recheck items")
 	}
 	return append(steps, "Report evidence and unresolved items")
 }
