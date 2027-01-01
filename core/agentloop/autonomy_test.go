@@ -202,4 +202,36 @@ func TestModelReviewSkipsOrdinaryTurnsAndFailsOpenOnErrors(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("review cancelled does not emit ReviewUnavailable", func(t *testing.T) {
+		e := configuredEnv(t, t.TempDir(), map[string]any{"modelReview": true})
+		var unavailable atomic.Int32
+		agentloop.ReviewUnavailable.Listen(e.h.Root(), func(agentloop.ReviewRequest) {
+			unavailable.Add(1)
+		})
+		ad, _ := e.llms.Get("claude-code")
+		m := ad.(*mock.Adapter)
+		a, _ := e.agents.Create(agent.Spec{Name: "CancelReview"})
+		n := 0
+		m.Script = func(req llm.Request) (llm.Response, error) {
+			n++
+			if n == 1 {
+				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "42")}, nil
+			}
+			a.Stop()
+			return llm.Response{}, context.Canceled
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		end, err := agentloop.RunInput(ctx, e.h.Root(), a, agent.Input{
+			Text:               "计算并交付结果",
+			AcceptanceCriteria: []string{"answer:42"},
+		}, nil)
+		if err != nil || end.Status != "cancelled" {
+			t.Fatalf("expected cancelled turn, got end=%+v err=%v", end, err)
+		}
+		if unavailable.Load() != 0 {
+			t.Fatalf("ReviewUnavailable emitted %d times on cancel, want 0", unavailable.Load())
+		}
+	})
 }

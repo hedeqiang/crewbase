@@ -145,35 +145,62 @@ func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, join
 // was extended across automatic max_tokens continuations, all continued chunks
 // are stitched in order.
 func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
-	// back from the end: past this turn's own turn/end (just appended;
-	// other agents may have written after it in a channel), up to its start
-	own := false
+	return readTurnAnswer(ss, agentID, inputID, true)
+}
+
+// currentTurnAnswer extracts the agent's current reply from the session log
+// before TypeTurnEnd is recorded, using the exact same continuation-stitching
+// rules as turnAnswer so verification and TurnEndEvent never drift.
+func currentTurnAnswer(ss *session.Session, agentID, inputID string) string {
+	text, _ := readTurnAnswer(ss, agentID, inputID, false)
+	return text
+}
+
+func readTurnAnswer(ss *session.Session, agentID, inputID string, afterTurnEnd bool) (string, int64) {
+	// Walk backward from the end: past this turn's own turn/end when afterTurnEnd
+	// is true (other agents may have written after it in a channel), up to the
+	// turn's start or a conversation/tool boundary.
+	own := !afterTurnEnd
 	var chunks []string
 	var answerSeq int64
 	expectContinuation := false
 	for e := range ss.Backward() {
+		if e.Type == session.TypeUserMessage {
+			if answerSeq != 0 {
+				var m session.UserMessage
+				if e.Decode(&m) == nil && (m.To == "" || m.To == agentID || slices.Contains(m.Also, agentID)) {
+					break
+				}
+			}
+			continue
+		}
 		if e.Agent != agentID {
 			continue
 		}
 		if answerSeq != 0 {
 			switch e.Type {
-			case session.TypeStepStart, session.TypeStepEnd:
-				continue
+			case session.TypeTurnStart, session.TypeTurnEnd, session.TypeToolCall, session.TypeToolResult:
+				goto done
 			case session.TypeInject:
 				var d session.InjectData
 				if !expectContinuation && e.Decode(&d) == nil && d.Source == "continue" {
 					expectContinuation = true
 					continue
 				}
+				goto done
 			case session.TypeAssistantMessage:
 				var m session.AssistantMessage
-				if expectContinuation && e.Decode(&m) == nil && m.Stop == "max_tokens" {
+				if expectContinuation && e.Decode(&m) == nil && m.Stop == "max_tokens" && len(m.Message.ToolCalls()) == 0 {
 					chunks = append(chunks, m.Message.FinalText())
 					expectContinuation = false
 					continue
 				}
+				goto done
+			default:
+				// Skip benign operational events (step markers, extra usage,
+				// model switches, compaction records, loaded tools, notices).
+				continue
 			}
-			break
 		}
 		switch e.Type {
 		case session.TypeTurnEnd:
@@ -198,6 +225,7 @@ func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
 			return "", 0
 		}
 	}
+done:
 	if answerSeq == 0 {
 		return "", 0
 	}

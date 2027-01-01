@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
@@ -17,7 +18,21 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
-const maxParallelTools = 8
+const (
+	maxParallelTools     = 8
+	maxParallelDelegates = subagent.DefaultMaxConcurrent
+)
+
+func (l *loop) delegateConcurrencyLimit() int {
+	if l.c != nil {
+		if svc, ok := kernel.Lookup[*subagent.Service](l.c, subagent.ServiceKey); ok && svc != nil {
+			if n := svc.Limits().MaxConcurrent; n > 0 {
+				return min(n, maxParallelTools)
+			}
+		}
+	}
+	return maxParallelDelegates
+}
 
 type parallelKind uint8
 
@@ -260,7 +275,11 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		batch := prep[i:j]
 		res := make([]tools.Execution, len(batch))
 		ran := make([]bool, len(batch))
-		sem := make(chan struct{}, min(maxParallelTools, len(batch)))
+		limit := maxParallelTools
+		if kind == parallelDelegate {
+			limit = l.delegateConcurrencyLimit()
+		}
+		sem := make(chan struct{}, min(limit, len(batch)))
 		var wg sync.WaitGroup
 		for idx, pc := range batch {
 			wg.Add(1)

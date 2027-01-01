@@ -445,7 +445,6 @@ func (tr *turnRunner) runModelLoop() {
 	const maxContinuations = 2
 	var verification *Verification
 	var reason string
-	var continuedText strings.Builder
 	finished := false
 	for tr.steps < l.cfg.MaxSteps {
 		if tr.ctx.Err() != nil || (in.Remote != "" && l.c.Host().Closing()) {
@@ -507,7 +506,6 @@ func (tr *turnRunner) runModelLoop() {
 				tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 				return
 			}
-			continuedText.WriteString(answer)
 			tr.state.continuations++
 			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{
 				Source: "continue",
@@ -540,12 +538,7 @@ func (tr *turnRunner) runModelLoop() {
 			return
 		}
 		if stop {
-			fullAnswer := answer
-			if continuedText.Len() > 0 {
-				fullAnswer = continuedText.String() + answer
-				continuedText.Reset()
-			}
-			verification = tr.verifyAnswer(fullAnswer)
+			verification = tr.verifyAnswer(currentTurnAnswer(ss, a.ID(), in.ID))
 			if tr.ctx.Err() != nil {
 				tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 				return
@@ -565,7 +558,6 @@ func (tr *turnRunner) runModelLoop() {
 		if len(calls) > 0 {
 			tr.state.progress = 0
 			tr.state.continuations = 0
-			continuedText.Reset()
 			if note := tr.state.strategy.next(); note != "" && !tr.state.parked {
 				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "strategy", Text: note}); err != nil {
 					tr.finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: tr.steps})
@@ -590,12 +582,7 @@ func (tr *turnRunner) runModelLoop() {
 		if tr.steps < l.cfg.MaxSteps && l.join(tr.ctx, a, ss, in, &tr.joined, &tr.wanted) > 0 {
 			continue
 		}
-		fullAnswer := answer
-		if continuedText.Len() > 0 {
-			fullAnswer = continuedText.String() + answer
-			continuedText.Reset()
-		}
-		verification = tr.verifyAnswer(fullAnswer)
+		verification = tr.verifyAnswer(currentTurnAnswer(ss, a.ID(), in.ID))
 		if tr.ctx.Err() != nil {
 			tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 			return

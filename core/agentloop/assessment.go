@@ -320,9 +320,11 @@ func (l *loop) assess(ctx context.Context, ag *agent.Agent, ss *session.Session,
 		var refs []string
 		gap, refs = l.review(ctx, in, a)
 		if gap == "unavailable" {
-			l.c.Log().Warn("model review unavailable; allowing turn to complete",
-				"agent", ag.ID(), "session", ss.ID(), "input", in.ID, "model", a.model.String())
-			ReviewUnavailable.Emit(kernel.For(l.c, ag.ID()), ReviewRequest{Agent: ag, Session: ss})
+			if ctx.Err() == nil {
+				l.c.Log().Warn("model review unavailable; allowing turn to complete",
+					"agent", ag.ID(), "session", ss.ID(), "input", in.ID, "model", a.model.String())
+				ReviewUnavailable.Emit(kernel.For(l.c, ag.ID()), ReviewRequest{Agent: ag, Session: ss})
+			}
 			gap = ""
 		} else {
 			v.Reviewed = gap == ""

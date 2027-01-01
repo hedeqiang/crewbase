@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -1553,6 +1554,104 @@ func TestParallelDelegateExecutionAndConflictSerialization(t *testing.T) {
 	}
 }
 
+func TestParallelDelegateRespectsMaxConcurrentCap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		register bool
+		limit    int
+	}{
+		{"default cap without subagent service", false, subagent.DefaultMaxConcurrent},
+		{"registered subagent service cap 3", true, 3},
+		{"registered subagent service cap 2", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, t.TempDir())
+			if tc.register {
+				e.h.Root().MustProvide(subagent.ServiceKey, subagent.NewService(subagent.Limits{MaxConcurrent: tc.limit}))
+			}
+			ad, _ := e.llms.Get("claude-code")
+			m := ad.(*mock.Adapter)
+			reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+
+			var (
+				active atomic.Int32
+				peak   atomic.Int32
+				busy   atomic.Int32
+			)
+			reg.Register(e.h.Root(), &tools.Tool{
+				Name:     "delegate",
+				Category: tools.CategoryNone,
+				Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+					n := active.Add(1)
+					defer active.Add(-1)
+					for {
+						p := peak.Load()
+						if n <= p || peak.CompareAndSwap(p, n) {
+							break
+						}
+					}
+					if int(n) > tc.limit {
+						busy.Add(1)
+						return tools.Errorf("%v", subagent.ErrBusy), nil
+					}
+					time.Sleep(30 * time.Millisecond)
+					return tools.Text("ok:" + call.String("task")), nil
+				},
+			})
+
+			a, err := e.agents.Create(agent.Spec{Name: "BoundedCoordinator"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var step int
+			var gotResults []string
+			m.Script = func(req llm.Request) (llm.Response, error) {
+				step++
+				if step == 1 {
+					parts := make([]llm.Part, 6)
+					for i := range parts {
+						parts[i] = llm.Part{
+							Type: "tool_call",
+							ToolCall: &llm.ToolCall{
+								ID:   fmt.Sprintf("d%d", i+1),
+								Name: "delegate",
+								Args: json.RawMessage(fmt.Sprintf(`{"task":"t%d"}`, i+1)),
+							},
+						}
+					}
+					return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: parts}}, nil
+				}
+				for _, msg := range req.Messages {
+					for _, p := range msg.Parts {
+						if p.ToolResult != nil {
+							if p.ToolResult.IsError {
+								t.Errorf("unexpected delegate error for %s: %s", p.ToolResult.CallID, p.ToolResult.Content)
+							}
+							gotResults = append(gotResults, p.ToolResult.Content)
+						}
+					}
+				}
+				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "all 6 done")}, nil
+			}
+
+			end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "run 6 delegates"}, nil)
+			if err != nil || end.Status != "completed" || end.Text != "all 6 done" {
+				t.Fatalf("end=%+v err=%v", end, err)
+			}
+			if busy.Load() != 0 {
+				t.Fatalf("hit ErrBusy %d times", busy.Load())
+			}
+			if p := int(peak.Load()); p > tc.limit || p < 2 {
+				t.Fatalf("peak concurrency = %d, want in [2, %d]", p, tc.limit)
+			}
+			if got := strings.Join(gotResults, ","); got != "ok:t1,ok:t2,ok:t3,ok:t4,ok:t5,ok:t6" {
+				t.Fatalf("results = %q", got)
+			}
+		})
+	}
+}
+
 func TestPrimaryShortRetryBeforeFailover(t *testing.T) {
 	t.Parallel()
 	t.Run("recovers on primary without failover", func(t *testing.T) {
@@ -1659,6 +1758,114 @@ func TestMaxTokensAutoContinuation(t *testing.T) {
 		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "write endless text"}, nil)
 		if err != nil || end.Status != "incomplete" || end.StopReason != "max_tokens" || end.Steps != 3 || end.Text != "chunk1 chunk2 chunk3 " {
 			t.Fatalf("end=%+v err=%v", end, err)
+		}
+	})
+
+	t.Run("stitches across operational events between continuations", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		primaryAd, _ := e.llms.Get("claude-code")
+		backupAd, _ := e.llms.Get("codex")
+		pm := primaryAd.(*mock.Adapter)
+		bm := backupAd.(*mock.Adapter)
+
+		a, _ := e.agents.Create(agent.Spec{Name: "OpEvents"})
+		ss, _ := a.Session()
+		var primaryCalls atomic.Int32
+		pm.Script = func(llm.Request) (llm.Response, error) {
+			if primaryCalls.Add(1) == 1 {
+				return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "Alpha "), StopReason: "max_tokens"}, nil
+			}
+			// Failover records TypeModelSwitched before backup completes the continuation.
+			return llm.Response{}, &llm.Error{Kind: llm.ErrQuotaExhausted, Provider: "claude-code", Message: "quota"}
+		}
+		bm.Script = func(llm.Request) (llm.Response, error) {
+			// Record benign operational events between continuation steps.
+			ss.MustAppend(agentloop.TypeExtraUsage, a.ID(), map[string]any{"purpose": "attempt", "usage": llm.Usage{InputTokens: 10, OutputTokens: 1}})
+			ss.MustAppend(session.TypeCompaction, a.ID(), session.CompactionData{Summary: "earlier", UptoSeq: 1})
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "Beta."), StopReason: "end"}, nil
+		}
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{
+			Text:               "long text",
+			AcceptanceCriteria: []string{"answer:Alpha Beta."},
+		}, nil)
+		if err != nil || end.Status != "completed" || end.Text != "Alpha Beta." {
+			t.Fatalf("end=%+v err=%v", end, err)
+		}
+		if _, ok := ss.Last(agentloop.TypeExtraUsage); !ok {
+			t.Fatal("expected TypeExtraUsage event between continuation steps")
+		}
+		if _, ok := ss.Last(session.TypeModelSwitched); !ok {
+			t.Fatal("expected TypeModelSwitched event between continuation steps")
+		}
+	})
+
+	t.Run("does not stitch across mid-turn join", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		ad, _ := e.llms.Get("claude-code")
+		m := ad.(*mock.Adapter)
+		a, _ := e.agents.Create(agent.Spec{Name: "JoinBoundary"})
+		var step atomic.Int32
+		m.Script = func(llm.Request) (llm.Response, error) {
+			if step.Add(1) == 1 {
+				// Queue a follow-up user message that joins before step 2 runs.
+				_, _ = a.Enqueue(agent.Input{Text: "actually answer only: NEW_RESULT"})
+				return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "OLD_PARTIAL "), StopReason: "max_tokens"}, nil
+			}
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NEW_RESULT"), StopReason: "end"}, nil
+		}
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "start"}, nil)
+		if err != nil || end.Status != "completed" || end.Text != "NEW_RESULT" {
+			t.Fatalf("expected only post-join reply, got end=%+v err=%v", end, err)
+		}
+	})
+
+	t.Run("resumed turn matches verification and TurnEndEvent text", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		ad, _ := e.llms.Get("claude-code")
+		m := ad.(*mock.Adapter)
+		a, _ := e.agents.Create(agent.Spec{Name: "ResumeStitch"})
+		ss, _ := a.Session()
+		inID := "in_resume_1"
+		ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{InputID: inID, To: a.ID(), Text: "write report"})
+		ss.MustAppend(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: inID})
+		ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{
+			Message: llm.TextMessage(llm.RoleAssistant, "Part 1 "),
+			Stop:    "max_tokens",
+		})
+		ss.MustAppend(session.TypeStepEnd, a.ID(), map[string]int{"step": 1})
+		ss.MustAppend(session.TypeInject, a.ID(), session.InjectData{Source: "continue", Text: "Continue"})
+		ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{
+			Message: llm.TextMessage(llm.RoleAssistant, "Part 2."),
+			Stop:    "end",
+		})
+		ss.MustAppend(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: inID, Status: agentloop.StatusInterrupted, Steps: 2})
+
+		m.Script = func(llm.Request) (llm.Response, error) {
+			t.Error("unexpected model call when resumed turn already recorded final answer")
+			return llm.Response{}, nil
+		}
+		done := make(chan agentloop.TurnEndEvent, 1)
+		agentloop.TurnEnded.Listen(e.h.Root(), func(ev agentloop.TurnEndEvent) {
+			if ev.Agent == a.ID() && ev.Input.ID == inID {
+				done <- ev
+			}
+		})
+		if _, err := a.Enqueue(agent.Input{
+			ID:                 inID,
+			Session:            ss.ID(),
+			Text:               "write report",
+			Resumed:            true,
+			AcceptanceCriteria: []string{"answer:Part 1 Part 2."},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case end := <-done:
+			if end.Status != "completed" || end.Text != "Part 1 Part 2." {
+				t.Fatalf("resumed turn failed to verify stitched answer: end=%+v", end)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("resumed turn timed out")
 		}
 	})
 }
