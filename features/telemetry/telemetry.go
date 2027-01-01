@@ -5,9 +5,11 @@
 //	  crewbase.step          step/start … step/end (model, context size, usage)
 //	    crewbase.tool <name> tool/call … tool/result
 //
-// Metrics: crewbase.llm.tokens, crewbase.turns, crewbase.turn.duration,
-// crewbase.tool.calls. Message text, tool arguments and tool results are
-// never exported unless the config sets includeContent: true.
+// Metrics: crewbase.llm.tokens (input, output, cache_read, cache_write),
+// crewbase.llm.cost, crewbase.llm.extra.calls, crewbase.llm.extra.duration,
+// crewbase.compactions, crewbase.verifications, crewbase.turns,
+// crewbase.turn.duration, crewbase.tool.calls. Message text, tool arguments
+// and tool results are never exported unless the config sets includeContent: true.
 //
 // Data goes to an OTLP/HTTP endpoint (protobuf). Header values may be
 // credential references ("env:OTEL_TOKEN", "vault:crewbase/otel") or
@@ -138,17 +140,27 @@ func endpoints(base string) (traces, metrics string) {
 	return b + "/v1/traces", b + "/v1/metrics"
 }
 
+type costPricer interface {
+	Cost(llm.ModelRef, llm.Usage) (float64, bool)
+}
+
 // Service is the `otel` service.
 type Service struct {
 	cfg    Config
+	c      *kernel.Context
 	tp     *sdktrace.TracerProvider
 	mp     *sdkmetric.MeterProvider
 	tracer trace.Tracer
 
-	tokens   metric.Int64Counter
-	turns    metric.Int64Counter
-	duration metric.Float64Histogram
-	toolsN   metric.Int64Counter
+	tokens        metric.Int64Counter
+	cost          metric.Float64Counter
+	extraCalls    metric.Int64Counter
+	extraDur      metric.Float64Histogram
+	compactions   metric.Int64Counter
+	verifications metric.Int64Counter
+	turns         metric.Int64Counter
+	duration      metric.Float64Histogram
+	toolsN        metric.Int64Counter
 
 	mu      sync.Mutex
 	turnsOn map[string]*turnState // session/agent → open turn
@@ -199,6 +211,76 @@ func clip(s string) string {
 
 func modelAttrs(m llm.ModelRef) []attribute.KeyValue {
 	return []attribute.KeyValue{attribute.String("gen_ai.system", m.Provider), attribute.String("gen_ai.request.model", m.Model)}
+}
+
+// estimateCost reuses the usage service's pricing rules when loaded, falling
+// back to the llm registry's enriched catalog pricing.
+func (s *Service) estimateCost(m llm.ModelRef, u llm.Usage) (float64, bool) {
+	if s.c == nil {
+		return 0, false
+	}
+	if p, ok := kernel.Lookup[costPricer](s.c, "usage"); ok && p != nil {
+		return p.Cost(m, u)
+	}
+	if reg, ok := kernel.Lookup[*llm.Registry](s.c, llm.ServiceKey); ok && reg != nil {
+		if p := reg.PriceOf(m); p != nil {
+			return p.Cost(u), true
+		}
+	}
+	return 0, false
+}
+
+func (s *Service) recordUsageMetrics(ctx context.Context, m llm.ModelRef, u llm.Usage, purpose string, alwaysMain bool) (float64, bool) {
+	base := append(modelAttrs(m), attribute.String("crewbase.call.purpose", purpose))
+	addTok := func(kind string, n int) {
+		if n <= 0 && !alwaysMain {
+			return
+		}
+		attrs := make([]attribute.KeyValue, len(base)+1)
+		copy(attrs, base)
+		attrs[len(base)] = attribute.String("gen_ai.token.type", kind)
+		s.tokens.Add(ctx, int64(n), metric.WithAttributes(attrs...))
+	}
+	addTok("input", u.InputTokens)
+	addTok("output", u.OutputTokens)
+	if u.CacheRead > 0 {
+		attrs := make([]attribute.KeyValue, len(base)+1)
+		copy(attrs, base)
+		attrs[len(base)] = attribute.String("gen_ai.token.type", "cache_read")
+		s.tokens.Add(ctx, int64(u.CacheRead), metric.WithAttributes(attrs...))
+	}
+	if u.CacheWrite > 0 {
+		attrs := make([]attribute.KeyValue, len(base)+1)
+		copy(attrs, base)
+		attrs[len(base)] = attribute.String("gen_ai.token.type", "cache_write")
+		s.tokens.Add(ctx, int64(u.CacheWrite), metric.WithAttributes(attrs...))
+	}
+	usd, priced := s.estimateCost(m, u)
+	if priced && usd > 0 {
+		s.cost.Add(ctx, usd, metric.WithAttributes(base...))
+	}
+	return usd, priced
+}
+
+func (s *Service) onExtraCall(call llm.ExtraCall) {
+	bg := context.Background()
+	purpose := call.Purpose
+	if purpose == "" {
+		purpose = "unknown"
+	}
+	status := call.Status
+	if status == "" {
+		status = "ok"
+	}
+	attrs := append(modelAttrs(call.Model),
+		attribute.String("crewbase.call.purpose", purpose),
+		attribute.String("crewbase.call.status", status),
+	)
+	s.extraCalls.Add(bg, 1, metric.WithAttributes(attrs...))
+	if call.DurationMS >= 0 {
+		s.extraDur.Record(bg, float64(call.DurationMS)/1000.0, metric.WithAttributes(attrs...))
+	}
+	s.recordUsageMetrics(bg, call.Model, call.Usage, purpose, false)
 }
 
 func (s *Service) onEvent(a session.Appended) {
@@ -255,16 +337,19 @@ func (s *Service) onEvent(a session.Appended) {
 		if e.Decode(&d) != nil {
 			return
 		}
-		mattrs := modelAttrs(d.Model)
-		s.tokens.Add(bg, int64(d.Usage.InputTokens), metric.WithAttributes(append(mattrs, attribute.String("gen_ai.token.type", "input"))...))
-		s.tokens.Add(bg, int64(d.Usage.OutputTokens), metric.WithAttributes(append(mattrs, attribute.String("gen_ai.token.type", "output"))...))
+		usd, priced := s.recordUsageMetrics(bg, d.Model, d.Usage, "main", true)
 		if ts := s.turnsOn[key]; ts != nil && ts.step != nil {
-			ts.step.SetAttributes(
+			stepAttrs := []attribute.KeyValue{
 				attribute.Int("gen_ai.usage.input_tokens", d.Usage.InputTokens),
 				attribute.Int("gen_ai.usage.output_tokens", d.Usage.OutputTokens),
 				attribute.Int("crewbase.usage.cache_read", d.Usage.CacheRead),
+				attribute.Int("crewbase.usage.cache_write", d.Usage.CacheWrite),
 				attribute.String("gen_ai.response.finish_reason", d.Stop),
-			)
+			}
+			if priced {
+				stepAttrs = append(stepAttrs, attribute.Float64("crewbase.usage.cost_usd", usd))
+			}
+			ts.step.SetAttributes(stepAttrs...)
 			if s.cfg.IncludeContent {
 				ts.step.SetAttributes(attribute.String("crewbase.output", clip(d.Message.Text())))
 			}
@@ -319,25 +404,58 @@ func (s *Service) onEvent(a session.Appended) {
 				attribute.String("from", d.From.String()), attribute.String("to", d.To.String()), attribute.String("reason", d.Reason)))
 		}
 	case session.TypeCompaction:
+		s.compactions.Add(bg, 1, metric.WithAttributes(attribute.String("crewbase.agent", e.Agent)))
 		if ts := s.turnsOn[key]; ts != nil {
 			ts.span.AddEvent("compaction", at)
+		}
+	case session.TypeInject:
+		var d session.InjectData
+		if e.Decode(&d) == nil && d.Source == "verify" {
+			s.verifications.Add(bg, 1, metric.WithAttributes(
+				attribute.String("crewbase.agent", e.Agent),
+				attribute.String("crewbase.verification.outcome", "replan"),
+			))
+			if ts := s.turnsOn[key]; ts != nil {
+				ts.span.AddEvent("verification.replan", at)
+			}
 		}
 	case session.TypeApprovalAsked:
 		if ts := s.turnsOn[key]; ts != nil {
 			ts.span.AddEvent("approval.asked", at)
 		}
 	case session.TypeTurnEnd:
+		var d agentloop.TurnEnd
+		_ = e.Decode(&d)
+		if d.Verification != nil {
+			outcome := "failed"
+			switch {
+			case d.Verification.Passed:
+				outcome = "passed"
+			case d.Status == "blocked":
+				outcome = "blocked"
+			}
+			s.verifications.Add(bg, 1, metric.WithAttributes(
+				attribute.String("crewbase.agent", e.Agent),
+				attribute.String("crewbase.verification.outcome", outcome),
+				attribute.Bool("crewbase.verification.reviewed", d.Verification.Reviewed),
+			))
+		}
 		ts := s.turnsOn[key]
 		if ts == nil {
 			return
 		}
 		delete(s.turnsOn, key)
-		var d agentloop.TurnEnd
-		_ = e.Decode(&d)
 		if ts.step != nil {
 			ts.step.End(at)
 		}
-		ts.span.SetAttributes(attribute.String("crewbase.turn.status", d.Status), attribute.Int("crewbase.turn.steps", d.Steps))
+		endAttrs := []attribute.KeyValue{
+			attribute.String("crewbase.turn.status", d.Status),
+			attribute.Int("crewbase.turn.steps", d.Steps),
+		}
+		if d.Verification != nil {
+			endAttrs = append(endAttrs, attribute.Bool("crewbase.verification.passed", d.Verification.Passed))
+		}
+		ts.span.SetAttributes(endAttrs...)
 		if d.Status == "failed" {
 			// Error messages can quote content; only the status is exported
 			// unless content export is on.
@@ -357,8 +475,8 @@ func (s *Service) onEvent(a session.Appended) {
 // Plugin exports traces and metrics. It is disabled by default in bundles.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/otel",
-	Optional:    []string{credentials.ServiceKey},
-	Description: "OpenTelemetry export (OTLP/HTTP) of turn/step/tool spans and token metrics; content excluded by default.",
+	Optional:    []string{credentials.ServiceKey, llm.ServiceKey, "usage"},
+	Description: "OpenTelemetry export (OTLP/HTTP) of turn/step/tool spans and token/cost/cache/auxiliary metrics; content excluded by default.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -402,7 +520,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		res := resource.NewSchemaless(attribute.String("service.name", cfg.ServiceName))
-		s := &Service{cfg: cfg,
+		s := &Service{cfg: cfg, c: c,
 			tp: sdktrace.NewTracerProvider(sdktrace.WithBatcher(texp), sdktrace.WithResource(res)),
 			mp: sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
 				sdkmetric.WithReader(sdkmetric.NewPeriodicReader(mexp, sdkmetric.WithInterval(time.Duration(cfg.MetricIntervalSeconds)*time.Second)))),
@@ -412,7 +530,22 @@ var Plugin = kernel.Register(kernel.Spec{
 		// untouched so embedding programs keep their own.
 		s.tracer = s.tp.Tracer("github.com/hedeqiang/crewbase")
 		meter := s.mp.Meter("github.com/hedeqiang/crewbase")
-		if s.tokens, err = meter.Int64Counter("crewbase.llm.tokens", metric.WithUnit("{token}"), metric.WithDescription("Model tokens by type")); err != nil {
+		if s.tokens, err = meter.Int64Counter("crewbase.llm.tokens", metric.WithUnit("{token}"), metric.WithDescription("Model tokens by type and call purpose")); err != nil {
+			return err
+		}
+		if s.cost, err = meter.Float64Counter("crewbase.llm.cost", metric.WithUnit("USD"), metric.WithDescription("Estimated LLM cost in USD")); err != nil {
+			return err
+		}
+		if s.extraCalls, err = meter.Int64Counter("crewbase.llm.extra.calls", metric.WithDescription("Auxiliary LLM calls by purpose and status")); err != nil {
+			return err
+		}
+		if s.extraDur, err = meter.Float64Histogram("crewbase.llm.extra.duration", metric.WithUnit("s"), metric.WithDescription("Auxiliary LLM call duration")); err != nil {
+			return err
+		}
+		if s.compactions, err = meter.Int64Counter("crewbase.compactions", metric.WithDescription("Context compactions")); err != nil {
+			return err
+		}
+		if s.verifications, err = meter.Int64Counter("crewbase.verifications", metric.WithDescription("Turn verifications and replans by outcome")); err != nil {
 			return err
 		}
 		if s.turns, err = meter.Int64Counter("crewbase.turns", metric.WithDescription("Finished turns by status")); err != nil {
@@ -426,6 +559,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		c.Defer(s.shutdown)
 		session.OnEvent.Listen(c, s.onEvent)
+		llm.ExtraCallEnded.Listen(c, s.onExtraCall)
 		return c.Provide(ServiceKey, s)
 	},
 })

@@ -36,6 +36,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/redact"
+	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -614,8 +616,9 @@ type DelegateArgs struct {
 	Worktree           string   `json:"worktree,omitempty"`
 }
 
-// formatResult renders a sub-agent's result for the model.
-func formatResult(res subagent.Result, err error) tools.Result {
+// formatResult renders a sub-agent's result for the model, bounding large
+// outputs with head+tail truncation and session-scoped spill-to-disk.
+func formatResult(call tools.Call, res subagent.Result, err error, maxBytes int) tools.Result {
 	if err != nil {
 		return tools.Result{Content: "delegation failed: " + err.Error(), IsError: true, Data: res}
 	}
@@ -628,17 +631,18 @@ func formatResult(res subagent.Result, err error) tools.Result {
 		data, _ := json.Marshal(h)
 		suffix = "\n[handoff] " + string(data)
 	}
+	clipped, _, _ := toolsbasic.ClipOutput(call, "delegate", res.Output, maxBytes)
 	if res.StopReason != subagent.StopCompleted {
 		msg := "sub-agent " + res.StopReason
 		if res.Diagnostic != "" {
 			msg += ": " + res.Diagnostic
 		}
-		if res.Output != "" {
-			msg += "\npartial output:\n" + res.Output
+		if clipped != "" {
+			msg += "\npartial output:\n" + clipped
 		}
 		return tools.Result{Content: msg + suffix, IsError: true, Data: res}
 	}
-	return tools.Result{Content: res.Output + suffix, Data: res}
+	return tools.Result{Content: clipped + suffix, Data: res}
 }
 
 func checkSchema(description string) map[string]any {
@@ -727,7 +731,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 					return bg.start(call, a, req), nil
 				}
 				res, err := svc.Spawn(ctx, a.Provider, req)
-				return formatResult(res, err), nil
+				return formatResult(call, res, err, toolsbasic.DefaultMaxResultBytes), nil
 			},
 		})
 		return nil
@@ -777,12 +781,12 @@ func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request
 		if !ok {
 			return
 		}
-		r := formatResult(res, err)
+		r := formatResult(call, res, err, 12000)
 		status := "completed"
 		if r.IsError {
 			status = "failed"
 		}
-		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, clipText(r.Content, 12000))
+		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, redact.Redact(r.Content))
 		_, _ = parent.Enqueue(agent.Input{Session: session, Thread: call.Thread, Text: text, From: "delegation", Tag: "delegation:" + id})
 	})
 	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+
@@ -798,14 +802,6 @@ func (b *background) cancelFor(agentID string) {
 			delete(b.running, k)
 		}
 	}
-}
-
-func clipText(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		// The end commonly carries evidence, blockers and the handoff.
-		return string(r[:n*2/3]) + "\n…(output truncated)\n" + string(r[len(r)-n/3:])
-	}
-	return s
 }
 
 // Team renders the roster an agent can delegate to: the other agents with
