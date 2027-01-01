@@ -825,7 +825,7 @@ func (s *Service) prompt(g *Goal, round int) string {
 	if g.Verify != "" {
 		fmt.Fprintf(&b, "Self-verification before calling goal_complete: %s\n", g.Verify)
 	}
-	fmt.Fprintf(&b, "Use goal_checkpoint to log milestones and completed criteria. If the goal is complete, call goal_complete with a short summary. If you are blocked, call goal_blocked with a reason and a code (%s, %s, %s or %s).",
+	fmt.Fprintf(&b, "Use goal_checkpoint to log milestones and completed criteria. Derive the checks from the objective. Verify each actual result before calling goal_complete with a summary of the evidence. If you are blocked, call goal_blocked with a reason and a code (%s, %s, %s or %s).",
 		CodeNeedsInput, CodeApprovalRejected, CodeError, CodeNoProgress)
 	return b.String()
 }
@@ -842,7 +842,7 @@ func (s *Service) kickoffPrompt(g *Goal) string {
 	if g.Verify != "" {
 		fmt.Fprintf(&b, "Self-verification before calling goal_complete: %s\n", g.Verify)
 	}
-	b.WriteString("Use goal_checkpoint to log milestones and completed criteria. If the goal is complete, call goal_complete with a short summary. If you are blocked, call goal_blocked with a reason and a code.")
+	b.WriteString("Use goal_checkpoint to log milestones and completed criteria. Derive the checks from the objective. Verify each actual result before calling goal_complete with a summary of the evidence. If you are blocked, call goal_blocked with a reason and a code.")
 	return b.String()
 }
 
@@ -922,7 +922,7 @@ func (s *Service) systemNote(a *agent.Agent, ss *session.Session) string {
 	if g.Verify != "" {
 		fmt.Fprintf(&b, "\nSelf-verification before calling goal_complete: %s", g.Verify)
 	}
-	fmt.Fprintf(&b, "\nUse goal_checkpoint to record milestones, goal_complete when finished, or goal_blocked (%s, %s, %s, or %s) if you need human input.",
+	fmt.Fprintf(&b, "\nUse goal_checkpoint to record milestones, goal_complete with evidence after checking the actual outcome, or goal_blocked (%s, %s, %s, or %s) if you need human input.",
 		CodeNeedsInput, CodeApprovalRejected, CodeError, CodeNoProgress)
 	return b.String()
 }
@@ -1300,6 +1300,32 @@ var Plugin = kernel.Register(kernel.Spec{
 			s.mu.Unlock()
 		})
 		agentloop.TurnEnded.Listen(c, s.onTurnEnd)
+		agentloop.ReviewRejected.Listen(c, func(x agentloop.ReviewRequest) {
+			s.opMu.Lock()
+			defer s.opMu.Unlock()
+			if s.pending[x.Session.ID()].status.By == x.Agent.ID() {
+				delete(s.pending, x.Session.ID())
+			}
+		})
+		agentloop.BeforeReview.Listen(c, func(_ context.Context, x agentloop.ReviewRequest) (agentloop.ReviewScope, bool) {
+			if s.guardBudget(x.Agent, x.Session) != nil {
+				return agentloop.ReviewScope{OverBudget: true}, true
+			}
+			if !hasGoal(x.Session) {
+				return agentloop.ReviewScope{}, false
+			}
+			s.opMu.Lock()
+			defer s.opMu.Unlock()
+			g := s.get(x.Session)
+			if g == nil || g.Status != StatusActive || g.Agent != x.Agent.ID() {
+				return agentloop.ReviewScope{}, false
+			}
+			p := s.pending[x.Session.ID()]
+			if p.setSeq != g.SetSeq || p.status.By != g.Agent {
+				return agentloop.ReviewScope{Interim: true}, true
+			}
+			return agentloop.ReviewScope{Objective: g.Objective, Summary: p.status.Summary}, true
+		})
 		agentloop.CompletionChecks.Listen(c, func(_ context.Context, ev agentloop.CompletionCheckRequest) ([]string, bool) {
 			if ev.Capture {
 				if hasGoal(ev.Session) {

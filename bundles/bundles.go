@@ -138,7 +138,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "router", Name: "@crewbase/router-default", Config: map[string]any{"routes": cheapRoutes(), "stateDir": "${root}"}},
 	{ID: "agents", Name: "@crewbase/agents", Config: map[string]any{"root": "${root}"}}, // default models: the best of what is connected
 	{ID: "local-agent", Name: "@crewbase/local-agent", Config: map[string]any{"dir": "${root}"}},
-	{ID: "agent-loop", Name: "@crewbase/agent-loop"},
+	{ID: "agent-loop", Name: "@crewbase/agent-loop", Config: map[string]any{"modelReview": true}},
 	{ID: "channel", Name: "@crewbase/channel-local"},
 	{ID: "sandbox", Name: defaultSandbox(), Config: map[string]any{"root": "${root}"}},
 	{ID: "shell", Name: "@crewbase/shell-local"},

@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hedeqiang/crewbase/features/internal/semantic"
 	"github.com/hedeqiang/crewbase/features/redact"
 )
 
@@ -252,6 +253,7 @@ func selectPersonal(items []personalItem, query string, now time.Time) []recallN
 		return nil
 	}
 	words := personalTerms(query)
+	intent := semantic.Describe(query)
 	q := strings.ToLower(query)
 	asksName := containsAny(q, "我叫", "我是谁", "我的名字", "称呼我", "my name", "who am i")
 	overview := containsAny(q, "你记住", "记得什么", "哪些记忆", "关于我", "remember about me", "what do you remember")
@@ -259,6 +261,13 @@ func selectPersonal(items []personalItem, query string, now time.Time) []recallN
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
 		score := 3 * overlap(words, it.Text)
+		if len(intent.Topics) > 0 || score > 0 {
+			note := semantic.Describe(it.Text)
+			score += 5 * intent.Shared(note)
+			if score > 0 {
+				score += int(4 * intent.Similarity(note))
+			}
+		}
 		if asksName && personalSlot(it) == "name" {
 			score += 20
 		}

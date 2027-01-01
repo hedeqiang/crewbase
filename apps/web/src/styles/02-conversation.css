@@ -266,10 +266,10 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
 .turn-checks.passed .turn-checks-head > svg { color: var(--ok-text); }
 .turn-checks-head .linkbtn { min-height: 26px; }
 .turn-checks ul { padding-inline-start: 16px; margin: 2px 0; }
-.turn-checks summary, .user-checks summary, .checks-editor summary { cursor: pointer; font-size: var(--fs-12); }
-.turn-checks summary, .checks-editor summary { color: var(--muted); }
+.turn-checks summary, .user-checks summary { cursor: pointer; font-size: var(--fs-12); }
+.turn-checks summary { color: var(--muted); }
 .turn-checks details code, .user-checks code { display: block; overflow-wrap: anywhere; }
 .user-checks { font-size: var(--fs-12); margin-bottom: 4px; }
 @media (pointer: coarse) {
-  .turn-checks-head .linkbtn, .checks-editor summary { min-height: 36px; line-height: 36px; }
+  .turn-checks-head .linkbtn { min-height: 36px; line-height: 36px; }
 }

@@ -483,6 +483,7 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 	}
 
 	var cur strings.Builder
+	cur.WriteString(agentloop.TaskGuidance + "\n\n")
 	for _, u := range in.Use {
 		switch u.Kind {
 		case session.InvokeSkill:

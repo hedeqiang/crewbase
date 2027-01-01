@@ -253,3 +253,14 @@ func TestResponseRedactedAcrossChunks(t *testing.T) {
 		t.Fatal("events missing", sawAssistant, sawCall)
 	}
 }
+
+func TestSecretSpanningResponsePhases(t *testing.T) {
+	parts := []llm.Part{
+		{Type: "text", Text: "fixture_", Meta: map[string]string{llm.MetaPhase: "commentary"}},
+		{Type: "text", Text: "boundary", Meta: map[string]string{llm.MetaPhase: "final_answer"}},
+	}
+	r := redact.Response(llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Parts: parts}}, []string{"fixture_boundary"})
+	if len(r.Message.Parts) != 2 || r.Message.FinalText() != redact.Placeholder || strings.Contains(r.Message.Text(), "fixture_") {
+		t.Fatal(r.Message)
+	}
+}

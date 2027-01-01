@@ -102,10 +102,12 @@ func (c Call) String(key string) string {
 
 // Result is a tool outcome. Content is what the model sees.
 type Result struct {
-	Content string `json:"content"`
-	IsError bool   `json:"isError,omitempty"`
-	Data    any    `json:"data,omitempty"`    // structured, for UI cards
-	Blocked bool   `json:"blocked,omitempty"` // sandbox refused at least one operation
+	// FileDigest is host evidence, never a model-provided tool argument.
+	FileDigest string `json:"-"`
+	Content    string `json:"content"`
+	IsError    bool   `json:"isError,omitempty"`
+	Data       any    `json:"data,omitempty"`    // structured, for UI cards
+	Blocked    bool   `json:"blocked,omitempty"` // sandbox refused at least one operation
 	// PersistData opts a compact, non-sensitive UI payload into the session
 	// after post-processing. Other tools' Data may contain raw command output.
 	PersistData bool `json:"-"`
@@ -685,6 +687,9 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 			}{}
 			record.Category = exe.Category
 			record.Blocked = exe.Result.Blocked
+			if !exe.Denied && !exe.Parked && !exe.Result.IsError && (exe.Call.Name == "write_file" || exe.Call.Name == "edit_file") {
+				record.FileDigest = exe.Result.FileDigest
+			}
 			if exe.Call.TestVersion != nil && !exe.Denied && !exe.Parked && !exe.Result.IsError {
 				record.TestVersion = exe.Call.TestVersion()
 			}

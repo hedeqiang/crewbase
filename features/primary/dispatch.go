@@ -17,20 +17,23 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/internal/semantic"
 	"github.com/hedeqiang/crewbase/features/skills"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
 type Worker struct {
-	Skills  []string `json:"skills,omitempty"`
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Role    string   `json:"role"`
-	Team    string   `json:"team"`
-	Allowed bool     `json:"allowed"`
-	Busy    bool     `json:"busy"`
-	Paused  bool     `json:"paused"`
-	Score   int      `json:"score"`
+	expertise []string
+	history   []semantic.Profile
+	Skills    []string `json:"skills,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Team      string   `json:"team"`
+	Allowed   bool     `json:"allowed"`
+	Busy      bool     `json:"busy"`
+	Paused    bool     `json:"paused"`
+	Score     int      `json:"score"`
 }
 type Job struct {
 	Report        string `json:"report,omitempty"`
@@ -115,6 +118,7 @@ func (s *Service) roster(d state, all bool) []Worker {
 			for _, skill := range catalog.List(sp.ID) {
 				if skill.Source == "workspace" {
 					w.Skills = append(w.Skills, trim(skill.Name, 60))
+					w.expertise = append(w.expertise, trim(skill.Description, 160))
 				}
 				if len(w.Skills) >= 12 {
 					break
@@ -128,6 +132,9 @@ func (s *Service) roster(d state, all bool) []Worker {
 				continue
 			}
 			if j.Status == "completed" {
+				if allowed && j.Rating >= 0 && (j.Rating > 0 || len(j.Evidence) > 0 || j.Reviewed) {
+					w.history = append(w.history, semantic.Describe(j.Title))
+				}
 				w.Score++
 			} else if j.Status == "failed" {
 				w.Score -= 2
@@ -141,19 +148,9 @@ func (s *Service) roster(d state, all bool) []Worker {
 	return out
 }
 
-// Use word boundaries for English roles. Substring matches such as "go"
-// in "logo" or "test" in "latest" can otherwise outrank a designer.
-var specialties = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\b(code|coding|debug(ging)?|go|golang|tests?|testing|software|engineer(ing)?)\b|修复|代码|编程|测试|开发`),
-	regexp.MustCompile(`(?i)\b(research(er)?|search|analyst)\b|调研|研究|搜索`),
-	regexp.MustCompile(`(?i)\b(write|writer|copy(writer|writing)?|edit(or|ing)?|writing)\b|文案|写作|编辑`),
-	regexp.MustCompile(`(?i)\b(data|statistics|metrics?)\b|数据|指标|统计`),
-	regexp.MustCompile(`(?i)\b(design(er)?|logo)\b|设计|界面`),
-	regexp.MustCompile(`(?i)\b(review(er)?|audit(or)?)\b|审查|复核`),
-}
-
 func choose(task string, roster []Worker, used map[string]bool) string {
 	best, id := 0, ""
+	query := semantic.Describe(task)
 	for _, w := range roster {
 		if !w.Allowed || w.Paused || used[w.ID] || w.Busy {
 			continue
@@ -164,11 +161,22 @@ func choose(task string, roster []Worker, used map[string]bool) string {
 				score += 20
 			}
 		}
-		profile := w.Role + " " + w.Name + " " + strings.Join(w.Skills, " ")
-		for _, specialty := range specialties {
-			if specialty.MatchString(task) && specialty.MatchString(profile) {
-				score += 10
+		profile := semantic.Describe(w.Role + " " + w.Name + " " + strings.Join(w.Skills, " ") + " " + strings.Join(w.expertise, " "))
+		shared := query.Shared(profile)
+		score += 10 * shared
+		if shared > 0 {
+			score += int(3 * query.Similarity(profile))
+		}
+		// Prefer verified experience on the current subject over a general
+		// success streak. Past tasks never grant permission or availability.
+		experience := 0
+		for _, past := range w.history {
+			if query.Shared(past) > 0 && query.Similarity(past) > .15 {
+				experience += 3
 			}
+		}
+		if score > 0 {
+			score += min(8, experience)
 		}
 		if score == 0 {
 			continue

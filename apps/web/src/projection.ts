@@ -109,6 +109,7 @@ export type TurnPart =
   | { k: "media"; id: string; m: MediaItem };
 
 export interface Verification {
+  reviewed?: boolean;
   unconfirmed?: string[];
   evidence?: string[];
   missing?: string[];
@@ -822,11 +823,17 @@ function advanceState(
         const parts: Part[] = d.message?.parts ?? [];
         if (d.model?.provider) cowRecord("lastModel")[e.agent ?? ""] = d.model;
         let text = "", thinking = "", narration = false;
+        const hasFinal = parts.some((p) => p.type === "text" && p.meta?.phase === "final_answer");
         const searches: string[] = [];
         const citations: Citation[] = [];
         let seen: Set<string> | undefined;
         for (const p of parts) {
-          if (p.type === "text" && p.text) text += p.text;
+          if (p.type === "text" && p.meta?.phase === "commentary") {
+            if (!hasFinal) {
+              narration = true;
+              text += p.text ?? "";
+            }
+          } else if (p.type === "text" && p.text) text += p.text;
           else if (p.type === "thinking" && p.text) thinking += p.text;
           else if (p.type === "tool_call") narration = true;
           else if (p.type === "server_tool" && p.text) searches.push(p.text);
@@ -1062,6 +1069,19 @@ function advanceState(
         if (d.tokensAfter && st.context[e.agent ?? ""]) cowRecord("context")[e.agent ?? ""] = { ...st.context[e.agent ?? ""], tokens: d.tokensAfter };
         if (d.uptoSeq) cowRecord("compactedUpto")[e.agent ?? ""] = d.uptoSeq;
         break;
+      case "agent/inject": {
+        // A rejected draft is progress. Only the subsequent verified reply
+        // should appear as the answer after automatic correction.
+        if (d.source !== "verify") break;
+        const ref = st.turns.get(e.agent ?? "")?.lastRef;
+        if (!ref) break;
+        const turn = cowTurnById(ref.turnId);
+        if (!turn) break;
+        const index = turn.parts.findIndex((part) => part.k === "msg" && part.it.id === ref.msgId);
+        const part = turn.parts[index];
+        if (part?.k === "msg") turn.parts[index] = { ...part, narration: true };
+        break;
+      }
       case "turn/start": {
         const ag = e.agent ?? "";
         receipt(ag, d.input, "running");
@@ -1341,7 +1361,7 @@ function advanceState(
         push({ k: "goal", id, event: "cleared", agent: e.agent, time: e.time }, e.time);
         break;
       default:
-        // session/created, session/meta, input/*, step/end, agent/inject, approval/policy: not shown
+        // session/created, session/meta, input/*, step/end, approval/policy: not shown
         if (cards?.has(e.type)) push({ k: "plugin", id, type: e.type, data: d, time: e.time }, e.time);
         break;
     }
@@ -1429,7 +1449,7 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
     if (e.type === "message/assistant") {
       let t = "";
       for (const p of e.data?.message?.parts ?? []) {
-        if (p.type === "text" && p.text) t += p.text;
+        if (p.type === "text" && p.text && p.meta?.phase !== "commentary") t += p.text;
       }
       if (t && !QUIET_HEARTBEAT.test(t.trim())) return { text: t, time: e.time };
     }

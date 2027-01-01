@@ -295,8 +295,6 @@ export function GoalDialog({
   const [maxUsd, setMaxUsd] = useState(initial?.budget?.maxUsd ? String(initial.budget.maxUsd) : "");
   const [maxTokens, setMaxTokens] = useState(initial?.budget?.maxTokens ? String(initial.budget.maxTokens) : "");
   const [maxMinutes, setMaxMinutes] = useState(initial?.budget?.maxMinutes ? String(initial.budget.maxMinutes) : "");
-  const [criteriaText, setCriteriaText] = useState((initial?.criteria ?? []).join("\n"));
-  const [verify, setVerify] = useState(initial?.verify ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -315,8 +313,6 @@ export function GoalDialog({
           setMaxUsd(g.budget?.maxUsd ? String(g.budget.maxUsd) : "");
           setMaxTokens(g.budget?.maxTokens ? String(g.budget.maxTokens) : "");
           setMaxMinutes(g.budget?.maxMinutes ? String(g.budget.maxMinutes) : "");
-          setCriteriaText((g.criteria ?? []).join("\n"));
-          setVerify(g.verify ?? "");
         }
       })
       .catch(() => {})
@@ -355,17 +351,13 @@ export function GoalDialog({
       setErr(t("goal.errBudget"));
       return;
     }
-    const criteria = criteriaText
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
     const body: SetGoalInput = {
       objective: obj,
       maxRounds: rounds,
       agent: agentId || existing?.agent || undefined,
       budget: usd || toks || mins ? { ...(usd ? { maxUsd: usd } : {}), ...(toks ? { maxTokens: toks } : {}), ...(mins ? { maxMinutes: mins } : {}) } : undefined,
-      criteria: criteria.length ? criteria : undefined,
-      verify: verify.trim() || undefined,
+      // Preserve legacy API checks on budget edits only.
+      ...(existing?.objective === obj ? { criteria: existing.criteria, verify: existing.verify } : {}),
       authorize: true,
     };
     setBusy(true);
@@ -436,43 +428,6 @@ export function GoalDialog({
               <input id="goal-min" className="fi sm" type="number" min={0} step="5" disabled={loading || busy} placeholder={t("goal.unlimitedPh")} value={maxMinutes} onChange={(e) => { dirtyRef.current = true; setMaxMinutes(e.target.value); }} />
             </div>
           </div>
-
-          <label className="fl" htmlFor="goal-crit" style={{ marginTop: 12, display: "block" }}>
-            {t("goal.criteriaInputLabel")}
-          </label>
-          <textarea
-            id="goal-crit"
-            className="fi sm"
-            rows={3}
-            disabled={loading || busy}
-            value={criteriaText}
-            placeholder={t("goal.criteriaPh")}
-            onChange={(e) => {
-              dirtyRef.current = true;
-              setCriteriaText(e.target.value);
-            }}
-          />
-
-          <label className="fl" htmlFor="goal-verify" style={{ marginTop: 10, display: "block" }}>
-            {t("goal.verifyLabel")}
-          </label>
-          <input
-            id="goal-verify"
-            className="fi sm"
-            disabled={loading || busy}
-            value={verify}
-            placeholder={t("goal.verifyPh")}
-            onChange={(e) => {
-              dirtyRef.current = true;
-              setVerify(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (!isComposing(e) && e.key === "Enter") {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
 
           {err && (
             <div className="small" style={{ color: "var(--danger-text)", marginTop: 8 }}>

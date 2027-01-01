@@ -157,6 +157,7 @@ type ToolResultData struct {
 	// Host observations kept out of the model's tool result.
 	Category    string `json:"category,omitempty"`
 	TestVersion string `json:"testVersion,omitempty"`
+	FileDigest  string `json:"fileDigest,omitempty"`
 	// External marks observations from another runtime, not host evidence.
 	External bool `json:"external,omitempty"`
 	llm.ToolResult
@@ -690,6 +691,16 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 		}
 		var m InjectData
 		if e.Decode(&m) == nil {
+			// A strategy hint annotates a tool observation. Keep its receipt
+			// immutable and preserve the provider's tool-result role.
+			if n := len(c.msgs); m.Source == "strategy" && n > c.sealed && c.msgs[n-1].Role == llm.RoleTool {
+				if result := c.msgs[n-1].Parts[0].ToolResult; result != nil {
+					r := *result
+					r.Content += "\n\n" + m.Text
+					c.msgs[n-1] = toolMsg(r)
+					return
+				}
+			}
 			c.appendUser(m.Text)
 		}
 	case TypeTurnEnd:

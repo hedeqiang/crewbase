@@ -28,7 +28,7 @@ export function VerificationRow({ item, verification }: { item: Extract<FeedItem
       <div className="turn-checks-head">
         {passed ? <CheckCircle2 aria-hidden size={14} /> : <AlertTriangle aria-hidden size={14} />}
         <strong>{t("verify.result", { done: evidence.length, total: evidence.length + missing.length })}</strong>
-        <span>{t(passed ? "verify.ok" : stale.length ? "verify.stale" : "verify.missing")}</span>
+        <span>{t(passed ? verification.reviewed ? "verify.reviewed" : "verify.ok" : stale.length ? "verify.stale" : "verify.missing")}</span>
         {current && session && verification.canRecheck && (
           <button type="button" className="linkbtn" onClick={retry} disabled={!acts.idle || pending} title={t("verify.retryHint")}>{t("verify.retry")}</button>
         )}

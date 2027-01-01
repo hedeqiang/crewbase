@@ -200,9 +200,14 @@ func (a *Adapter) responsesInput(req llm.Request, namespaces map[string]bool, pl
 		case llm.RoleAssistant:
 			replaySearch := namespaces != nil && searchReplayable(m, namespaces)
 			var text strings.Builder
+			var phase string
 			flush := func() {
 				if text.Len() > 0 {
-					out = append(out, map[string]any{"role": "assistant", "content": text.String()})
+					item := map[string]any{"role": "assistant", "content": text.String()}
+					if phase != "" {
+						item["phase"] = phase
+					}
+					out = append(out, item)
 					text.Reset()
 				}
 			}
@@ -231,6 +236,10 @@ func (a *Adapter) responsesInput(req llm.Request, namespaces map[string]bool, pl
 						out = append(out, json.RawMessage(raw)) // tool search items, in place
 					}
 				case "text":
+					if next := p.Meta[llm.MetaPhase]; next != phase {
+						flush()
+						phase = next
+					}
 					text.WriteString(p.Text)
 				case "tool_call":
 					tc := p.ToolCall
@@ -340,6 +349,7 @@ func dataURL(at *llm.Attachment) string {
 
 // rItem is a Responses output item, as much of it as Crewbase reads.
 type rItem struct {
+	Phase     string          `json:"phase"`
 	Type      string          `json:"type"`
 	ID        string          `json:"id"`
 	CallID    string          `json:"call_id"`
@@ -570,7 +580,11 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 			for _, c := range it.Content {
 				switch {
 				case c.Type == "output_text" && c.Text != "":
-					msg.Parts = append(msg.Parts, llm.Part{Type: "text", Text: c.Text})
+					part := llm.Part{Type: "text", Text: c.Text}
+					if it.Phase == "commentary" || it.Phase == "final_answer" {
+						part.Meta = map[string]string{llm.MetaPhase: it.Phase}
+					}
+					msg.Parts = append(msg.Parts, part)
 				case c.Type == "refusal":
 					refused = true
 					msg.Parts = append(msg.Parts, llm.Part{Type: "text", Text: c.Refusal})

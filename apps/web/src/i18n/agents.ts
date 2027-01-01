@@ -394,6 +394,7 @@ export default [
   ["prof.requests", "{n} 次 · 缓存读取 {read} · 写入 {write}", "Calls {n} · {read} cache read · {write} written"],
   ["prof.incompleteCost", "{failed} 次失败或取消 · {unknown} 次无用量 · {est} 次估算 · {unpriced} 次无报价", "{failed} failed or cancelled · {unknown} missing usage · {est} estimated · {unpriced} unpriced"],
   ["prof.aux.chat", "对话与任务", "Chat & tasks"],
+  ["prof.aux.verification", "结果复核", "Result review"],
   ["prof.aux.compaction", "上下文压缩", "Compaction"],
   ["prof.aux.title", "会话标题", "Conversation titles"],
   ["prof.aux.agent-brief", "Agent 简介", "Agent briefs"],

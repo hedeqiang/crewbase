@@ -7,6 +7,7 @@ package redact
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"regexp"
 	"sort"
@@ -404,17 +405,38 @@ func Response(r llm.Response, secrets []string) llm.Response {
 func redactResponse(r llm.Response, secrets *secretSet) llm.Response {
 	parts := make([]llm.Part, 0, len(r.Message.Parts))
 	for _, p := range r.Message.Parts {
-		if n := len(parts); n > 0 && p.Type == "text" && parts[n-1].Type == "text" && p.Meta == nil && parts[n-1].Meta == nil {
+		if n := len(parts); n > 0 && p.Type == "text" && parts[n-1].Type == "text" && (len(p.Meta) == 0 || len(p.Meta) == 1 && p.Meta[llm.MetaPhase] != "") && maps.Equal(p.Meta, parts[n-1].Meta) {
 			parts[n-1].Text += p.Text
 			continue
 		}
 		parts = append(parts, p)
 	}
-	for i := range parts {
+	for i := 0; i < len(parts); i++ {
 		p := &parts[i]
 		switch {
 		case p.Type == "text":
-			p.Text = secrets.redact(p.Text)
+			// Preserve provider phases even if a secret crosses a boundary.
+			// If per-part scrubbing would miss a match, withhold that run.
+			end := i + 1
+			for end < len(parts) && parts[end].Type == "text" {
+				end++
+			}
+			if end == i+1 {
+				p.Text = secrets.redact(p.Text)
+				continue
+			}
+			var original, clean strings.Builder
+			for j := i; j < end; j++ {
+				original.WriteString(parts[j].Text)
+				parts[j].Text = secrets.redact(parts[j].Text)
+				clean.WriteString(parts[j].Text)
+			}
+			if secrets.redact(original.String()) != clean.String() {
+				for j := i; j < end; j++ {
+					parts[j].Text = Placeholder
+				}
+			}
+			i = end - 1
 		case p.Type == "thinking":
 			if red := secrets.redact(p.Text); red != p.Text {
 				p.Text = red

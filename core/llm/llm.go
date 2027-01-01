@@ -129,6 +129,21 @@ type Message struct {
 	Parts []Part `json:"parts"`
 }
 
+// MetaPhase preserves the Responses distinction between progress and a final reply.
+const MetaPhase = "phase"
+
+// FinalText omits progress updates from deliverables and verification. Text and
+// the original parts remain available for rendering and lossless replay.
+func (m Message) FinalText() string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		if p.Type == "text" && p.Meta[MetaPhase] != "commentary" {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
 // Text returns concatenated text parts.
 func (m Message) Text() string {
 	var b strings.Builder

@@ -205,6 +205,8 @@ type TurnEndEvent struct {
 
 // Config of the loop.
 type Config struct {
+	// ModelReview runs an isolated, metered completion check on consequential turns.
+	ModelReview      bool    `json:"modelReview"`
 	MaxSteps         int     `json:"maxSteps"`
 	CompactThreshold float64 `json:"compactThreshold"`
 	DefaultWindow    int     `json:"defaultWindow"`
@@ -255,6 +257,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			toolsReg: kernel.Use[*tools.Registry](c, tools.ServiceKey),
 			prompts:  kernel.Use[*prompt.Assembler](c, prompt.ServiceKey),
 		}
+		l.prompts.Register(c, prompt.Static("task-guidance", 35, TaskGuidance))
 		llm.ExtraCallEnded.Listen(c, l.recordExtraUsage)
 		l.sentWriter.locks = &l.sentLocks
 		l.sentWriter.log = c.Log().Warn
@@ -516,7 +519,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		TurnStarted.Emit(d, TurnStartEvent{Agent: a, Session: ss, Input: in})
 		if state.stop {
-			v := l.verify(ctx, a, ss, in, "")
+			v := l.verify(ctx, a, ss, in, "", nil)
 			if v != nil && !v.Passed {
 				finish(TurnEnd{Status: "blocked", Verification: v, Error: "缺少验收证据，任务未完成。"})
 				return
@@ -534,7 +537,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			finish(TurnEnd{Status: "failed", Error: runErr.Error(), Steps: stCount, StopReason: res.StopReason})
 			return
 		}
-		v := l.verify(ctx, a, ss, in, res.Answer, res.ChangedFiles...)
+		v := l.verify(ctx, a, ss, in, res.Answer, nil, res.ChangedFiles...)
 		if v != nil {
 			v.Retryable, v.CanRecheck = false, false
 		}
@@ -568,7 +571,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	TurnStarted.Emit(d, TurnStartEvent{Agent: a, Session: ss, Input: in})
 
 	if state.stop {
-		v := l.verify(ctx, a, ss, in, "")
+		v := l.verify(ctx, a, ss, in, "", nil)
 		if v != nil && !v.Passed {
 			finish(TurnEnd{Status: "blocked", Verification: v, Error: "缺少验收证据，任务未完成。"})
 			return
@@ -583,6 +586,26 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 	}
 
+	verifyAnswer := func(answer string) *Verification {
+		var updates []string
+		if len(wanted) > 1 {
+			updates = append(updates, wanted[1:]...)
+		}
+		for _, x := range joined {
+			if x.Logged && x.Text != "" {
+				updates = append(updates, x.Text)
+			}
+		}
+		return l.verify(ctx, a, ss, in, answer, updates)
+	}
+	repair := func(v *Verification) bool {
+		if !v.Retryable || state.replans >= 2 || steps >= l.cfg.MaxSteps || ctx.Err() != nil {
+			return false
+		}
+		state.replans++
+		_, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "verify", Text: replan(v)})
+		return err == nil
+	}
 	var verification *Verification
 	var reason string
 	finished := false
@@ -621,7 +644,10 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		reason = resp.StopReason
 		calls := resp.Message.ToolCalls()
-		if reason == llm.StopRefusal || reason == "max_tokens" || len(calls) == 0 && strings.TrimSpace(resp.Message.Text()) == "" {
+		answer := resp.Message.FinalText()
+		empty := len(calls) == 0 && strings.TrimSpace(answer) == ""
+		progressOnly := empty && strings.TrimSpace(resp.Message.Text()) != ""
+		if reason == llm.StopRefusal || reason == "max_tokens" || empty && (!progressOnly || state.progress >= 2) {
 			te := TurnEnd{Status: "incomplete", Steps: steps, StopReason: reason, Error: "模型未返回正文。"}
 			if reason == llm.StopRefusal {
 				te.Status, te.Error = "refused", "模型拒绝了本次请求。"
@@ -653,8 +679,16 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			return
 		}
 		if stop {
-			verification = l.verify(ctx, a, ss, in, resp.Message.Text())
+			verification = verifyAnswer(answer)
+			if ctx.Err() != nil {
+				finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
+				return
+			}
 			if verification != nil && !verification.Passed {
+				if len(calls) == 1 && calls[0].Name == "goal_complete" && repair(verification) {
+					ReviewRejected.Emit(d, ReviewRequest{a, ss})
+					continue
+				}
 				finish(TurnEnd{Status: "blocked", Steps: steps, StopReason: "stop_turn", Verification: verification, Error: "缺少验收证据，任务未完成。"})
 				return
 			}
@@ -663,23 +697,42 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			break
 		}
 		if len(calls) > 0 {
+			state.progress = 0
+			if note := state.strategy.next(); note != "" && !state.parked {
+				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "strategy", Text: note}); err != nil {
+					finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: steps})
+					return
+				}
+			}
 			continue
 		}
 		if state.parked {
 			finish(TurnEnd{Status: "waiting_approval", Steps: steps, StopReason: reason, Error: "等待审批。"})
 			return
 		}
+		if progressOnly {
+			state.progress++
+			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "progress", Text: "Continue from your progress update. Finish the outstanding work or give the final response with any blockers."}); err != nil {
+				finish(TurnEnd{Status: "failed", Steps: steps, Error: err.Error()})
+				return
+			}
+			continue
+		}
 		// Do not absorb a message without a remaining step to answer it.
 		if steps < l.cfg.MaxSteps && l.join(ctx, a, ss, in, &joined, &wanted) > 0 {
 			continue
 		}
-		verification = l.verify(ctx, a, ss, in, resp.Message.Text())
+		verification = verifyAnswer(answer)
+		if ctx.Err() != nil {
+			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
+			return
+		}
+		if steps < l.cfg.MaxSteps && l.join(ctx, a, ss, in, &joined, &wanted) > 0 {
+			continue
+		}
 		if verification != nil && !verification.Passed {
-			if verification.Retryable && state.replans < 2 && steps < l.cfg.MaxSteps {
-				state.replans++
-				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "verify", Text: replan(verification)}); err == nil {
-					continue
-				}
+			if repair(verification) {
+				continue
 			}
 			finish(TurnEnd{Status: "blocked", Steps: steps, StopReason: reason, Verification: verification, Error: "缺少验收证据，任务未完成。"})
 			return
@@ -834,6 +887,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 				state.watch = stuckWatch{}
 			} else {
 				state.watch.see(c.Name, c.Args, exe.Result)
+				state.strategy.observe(c.Name, exe.Result, exe.Denied)
 			}
 		}
 	}
@@ -997,7 +1051,7 @@ func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
 		case session.TypeAssistantMessage:
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				return m.Message.Text(), e.Seq
+				return m.Message.FinalText(), e.Seq
 			}
 			return "", 0
 		}

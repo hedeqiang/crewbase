@@ -124,7 +124,6 @@ export function Composer({
   const arena = !remote && Array.isArray(options.mode) ? options.mode : null;
   const goalMode = !remote && options.mode === "goal";
   const planMode = options.mode === "plan";
-  const checks = planMode ? [...new Set((options.checks ?? "").split("\n").map((v) => v.trim()).filter(Boolean))] : [];
   const setDraftMode = (mode: ComposerDraft["mode"]) => updateComposer(key, (o) => ({ ...o, mode }));
   const setSending = (value: boolean) => updateComposer(key, (o) => ({ ...o, sending: value }));
   const setPicks = (change: (list: SlashPick[]) => SlashPick[], defs?: SlashItem["args"]) =>
@@ -460,11 +459,7 @@ export function Composer({
       toast(blocked);
       return;
     }
-    const queue = !steer || checks.length > 0;
-    if (checks.length && detectSecrets(checks.join("\n")).length) {
-      toast(t("verify.secret"), "error");
-      return;
-    }
+    const queue = !steer;
     const text = (opts?.overrideText ?? draft).trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
     const reply = getState().replyTo[key];
@@ -612,8 +607,6 @@ export function Composer({
       const effectivePicks: SlashPick[] = asPlan && !picks.some((p) => p.kind === "plan") ? [...picks, { kind: "plan", name: "plan" }] : picks;
       await API.send(agent.id, {
         text: sendText,
-        acceptanceCriteria: checks.length ? checks.filter((c) => !c.startsWith("file:")) : undefined,
-        deliverables: checks.length ? checks.filter((c) => c.startsWith("file:")) : undefined,
         queue: queue && agentBusy ? true : undefined,
         model: override ?? undefined,
         remote: remote?.id,
@@ -965,23 +958,6 @@ export function Composer({
               ),
             )}
           </div>
-        )}
-        {!plain && !channel && !archived && planMode && (
-          <details className="checks-editor">
-            <summary>{checks.length ? t("verify.planned", { n: checks.length }) : t("verify.add")}</summary>
-            <textarea
-              rows={2}
-              aria-label={t("verify.title")}
-              placeholder={"test:go test ./...\nfile:report.md"}
-              value={options.checks ?? ""}
-              disabled={sending}
-              onChange={(e) => {
-                const checks = e.target.value;
-                updateComposer(key, (o) => ({ ...o, checks }));
-              }}
-            />
-            <small>{t("verify.help")}</small>
-          </details>
         )}
         <textarea
           ref={ta}

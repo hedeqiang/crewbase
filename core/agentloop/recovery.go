@@ -59,14 +59,16 @@ func callKey(name string, args json.RawMessage) string {
 type turnState struct {
 	ssh          sshProgress
 	watch        stuckWatch
+	strategy     strategy
 	recordErr    error
 	retry        retryBudget
 	answer       *llm.Response
 	successes    map[string]llm.ToolResult
 	stop, parked bool
 	// partial: the answer text the cancelled model call had streamed.
-	partial string
-	replans int
+	partial  string
+	replans  int
+	progress int
 }
 
 // previous is the result a call had before a restart, when the resumed
@@ -146,8 +148,13 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 			}
 			if e.Type == session.TypeInject {
 				var d session.InjectData
-				if e.Decode(&d) == nil && d.Source == "verify" {
-					s.replans++
+				if e.Decode(&d) == nil {
+					switch d.Source {
+					case "verify":
+						s.replans++
+					case "progress":
+						s.progress++
+					}
 				}
 			}
 		case session.TypeAssistantMessage:
@@ -157,6 +164,7 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 				s.answer = &llm.Response{Message: m.Message, Usage: m.Usage, StopReason: m.Stop}
 			}
 		case session.TypeToolCall:
+			s.progress = 0
 			var d session.ToolCallData
 			if e.Decode(&d) != nil {
 				return fmt.Errorf("工具调用记录损坏，请核对执行结果。")

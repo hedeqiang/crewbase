@@ -64,10 +64,9 @@ test("tab keys wrap on the correct axis and leave unrelated shortcuts alone", ()
   assert.equal(tabIndexForKey("Tab", 1, 3), null);
 });
 
-test("plan checks clear only after their own send completes", () => {
-  const sent = { ...emptyComposer, mode: "plan" as const, checks: "file:report" };
+test("sending a plan preserves a newly selected goal", () => {
+  const sent = { ...emptyComposer, mode: "plan" as const };
   assert.deepEqual(acknowledgeComposer(sent, sent), emptyComposer);
-  const newer = { ...sent, checks: "file:summary" };
-  assert.equal(acknowledgeComposer(newer, sent).checks, newer.checks);
-  assert.equal(acknowledgeComposer(newer, sent).mode, "plan");
+  const newer = { ...sent, mode: "goal" as const };
+  assert.equal(acknowledgeComposer(newer, sent).mode, "goal");
 });

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	iofs "io/fs"
@@ -384,7 +385,7 @@ func (l *Local) Write(ctx context.Context, a fs.Access, p string, content []byte
 	if st, err := c.root.Stat(c.rel); err == nil {
 		l.remember(a.Agent, real, st)
 	}
-	return fs.WriteResult{Path: real, Created: !exists, Bytes: len(content)}, nil
+	return fs.WriteResult{Path: real, Created: !exists, Bytes: len(content), Digest: fmt.Sprintf("%x", sha256.Sum256(content))}, nil
 }
 
 func (l *Local) Edit(ctx context.Context, a fs.Access, p, old, new string) (fs.WriteResult, error) {
@@ -442,7 +443,7 @@ func (l *Local) Edit(ctx context.Context, a fs.Access, p, old, new string) (fs.W
 	if st, err := c.root.Stat(c.rel); err == nil {
 		l.remember(a.Agent, real, st)
 	}
-	return fs.WriteResult{Path: real, Bytes: len(out), Replacements: 1}, nil
+	return fs.WriteResult{Path: real, Bytes: len(out), Replacements: 1, Digest: fmt.Sprintf("%x", sha256.Sum256(out))}, nil
 }
 
 func (l *Local) List(_ context.Context, a fs.Access, p string) ([]fs.Info, error) {

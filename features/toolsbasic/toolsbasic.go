@@ -460,7 +460,7 @@ func (b *basic) writeTool() *tools.Tool {
 			if r.Created {
 				verb = "Created"
 			}
-			return tools.Result{Content: fmt.Sprintf("%s %s (%d bytes).", verb, args.Path, r.Bytes), Data: r}, nil
+			return tools.Result{Content: fmt.Sprintf("%s %s (%d bytes).", verb, args.Path, r.Bytes), FileDigest: r.Digest, Data: r}, nil
 		},
 	}
 }
@@ -496,7 +496,7 @@ func (b *basic) editTool() *tools.Tool {
 			if err != nil {
 				return tools.Errorf("edit_file: %v", err), nil
 			}
-			return tools.Result{Content: fmt.Sprintf("Edited %s.", args.Path), Data: r}, nil
+			return tools.Result{Content: fmt.Sprintf("Edited %s.", args.Path), FileDigest: r.Digest, Data: r}, nil
 		},
 	}
 }

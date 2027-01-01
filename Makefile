@@ -66,6 +66,11 @@ ios-ipa: web
 test-magpie:
 	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=12m -tags live ./test/live -run '^Test(ChatAcrossVendors|LiveHandoff|LiveAcceptance|MagpieHarness|MagpieCompaction|WorkflowWithApprovalGateAndParallelSteps|DelegateToSubagent|MemoryTool|LocalRecovery|LocalRoutineRevision|LocalCode|LocalMemory|LocalLibrary|LocalIM|LiveRestartQueue|MagpieQueuedInputs|MagpieWebhookSession|MagpieWorkflowQueue|MagpieWorkflowEdit|MagpieEmbeddings|MagpieSkillUpdate)$$' -v
 
+# Isolated verification, recovery, recall and routing with real models.
+.PHONY: test-autonomy
+test-autonomy:
+	CREWBASE_TEST_MAGPIE=1 GOWORK=off go test -count=1 -timeout=12m -tags live ./core/agentloop ./test/live -run '^Test(ReviewRealModel|LiveAutonomy|LiveLocateAfterMove|LiveGoalCorrection|LivePrivateRecallAndRouting|LiveAcceptance|LiveHandoff|MagpieHarness)$$' -v
+
 # Real Magpie requests on isolated hosts. No external IM or live connectors.
 .PHONY: test-assistant-rollout
 test-assistant-rollout:

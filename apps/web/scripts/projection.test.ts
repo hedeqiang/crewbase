@@ -649,3 +649,22 @@ test("replaying a file-only publish keeps the artifact's title, folder and type"
   assert.equal(cards.length, 1);
   assert.deepEqual(cards[0].a, { ...info, viewUrl: log[2].data.viewUrl, agent: "a1" });
 });
+
+test("progress and corrected drafts stay separate from the verified answer", () => {
+  const log = [
+    ev(1, "turn/start", { input: "i1" }),
+    ev(2, "message/assistant", { message: { parts: [{ type: "text", text: "Inspecting", meta: { phase: "commentary" } }] } }),
+    ev(3, "message/assistant", { message: { parts: [{ type: "text", text: "41" }] } }),
+    ev(4, "agent/inject", { source: "verify", text: "check the value" }),
+    ev(5, "message/assistant", { message: { parts: [
+      { type: "text", text: "Checking", meta: { phase: "commentary" } },
+      { type: "text", text: "42", meta: { phase: "final_answer" } },
+    ] } }),
+    ev(6, "turn/end", { input: "i1", status: "completed", verification: { reviewed: true, passed: true, evidence: ["read_file#5"] } }),
+  ];
+  const out = project(log);
+  const turn = out.items.find((x) => x.k === "turn");
+  assert.ok(turn && turn.k === "turn");
+  assert.deepEqual(turn.parts.filter((p) => p.k === "msg").map((m) => [m.it.text, m.narration]), [["Inspecting", true], ["41", true], ["42", false]]);
+  assert.equal(lastSnippet(log)?.text, "42");
+});

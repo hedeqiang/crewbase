@@ -12,7 +12,7 @@ const TypeExtraUsage = "llm/auxiliary-usage"
 func (l *loop) recordExtraUsage(c llm.ExtraCall) {
 	// Only synchronous operations that belong to the active turn. A
 	// background title or suggestion may finish during a different turn.
-	if c.Purpose != "attempt" && c.Purpose != "compaction" {
+	if c.Purpose != "attempt" && c.Purpose != "compaction" && c.Purpose != "verification" {
 		return
 	}
 	if c.ID == "" || c.Agent == "" || c.Session == "" || c.Usage.InputTokens+c.Usage.OutputTokens == 0 {

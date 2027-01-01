@@ -112,6 +112,10 @@ func (c *conn) authorized(ctx context.Context, call tools.Call, sess *session, e
 	if call.CheckAccess != nil && !call.CheckAccess() {
 		return nil, false
 	}
+	// installLocked registers tools before publishing the matching bindings.
+	// A newly visible tool must not be checked against the previous catalog.
+	c.instMu.Lock()
+	defer c.instMu.Unlock()
 	current, ok := c.s.tools.Get(call.Agent, call.Name)
 	if !ok {
 		return nil, false

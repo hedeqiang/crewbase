@@ -52,6 +52,8 @@ type File struct {
 
 // WriteResult reports a write or edit.
 type WriteResult struct {
+	// Digest is computed from the bytes committed by the provider.
+	Digest       string `json:"-"`
 	Path         string `json:"path"`
 	Created      bool   `json:"created,omitempty"`
 	Bytes        int    `json:"bytes"`
