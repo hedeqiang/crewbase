@@ -46,11 +46,14 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 	d := kernel.For(l.c, a.ID())
 	tried := map[string]bool{}
 	const (
-		maxCompactionsPerStep = 2
-		maxTransientRetries   = 2
+		maxCompactionsPerStep        = 2
+		maxTransientRetries          = 2
+		maxPrimaryPreFailoverRetries = 1
+		maxPrimaryRetryBackoff       = 2 * time.Second
 	)
 	compactions := 0
-	compacted := false
+	thresholdTried := false
+	overflowTried := false
 	prevWin := 0
 	retries := 0
 	for {
@@ -67,10 +70,11 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		win := l.window(ctx, ad, ref)
 		if prevWin > 0 && win < prevWin && compactions < maxCompactionsPerStep {
-			compacted = false
+			thresholdTried = false
+			overflowTried = false
 		}
 		prevWin = win
-		ps, retryCompact, err := l.prepareStepRequest(ctx, d, a, ss, ad, ref, mode, in, state, win, &compacted, &compactions, maxCompactionsPerStep)
+		ps, retryCompact, err := l.prepareStepRequest(ctx, d, a, ss, ad, ref, mode, in, state, win, &thresholdTried, &compactions, maxCompactionsPerStep)
 		if err != nil {
 			return ref, llm.Response{}, err
 		}
@@ -88,17 +92,39 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			return ref, llm.Response{}, ctx.Err()
 		}
 		RequestError.Emit(d, err)
-		if llm.KindOf(err) == llm.ErrContextOverflow && !compacted && compactions < maxCompactionsPerStep {
+		if llm.KindOf(err) == llm.ErrContextOverflow && !overflowTried && compactions < maxCompactionsPerStep {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
-				compacted = true
-				compactions++
-				if cerr := cp.Compact(ctx, a, ss, ref, "overflow"); cerr == nil {
+				overflowTried = true
+				didCompact, cerr := runCompaction(ctx, cp, a, ss, ref, "overflow")
+				if cerr != nil {
+					l.c.Log().Warn("overflow compaction failed", "agent", a.ID(), "err", cerr)
+				} else if didCompact {
+					compactions++
 					continue
 				}
 			}
 		}
 		if !llm.ShouldFailover(err) {
 			return ref, llm.Response{}, err
+		}
+		// Give the primary model one short transient retry (<= 2s) on rate-limit
+		// or temporary unavailability before failing over to a cold backup model,
+		// protecting warm prompt caches against brief hiccups.
+		if len(tried) == 0 && retries < maxPrimaryPreFailoverRetries {
+			kind := llm.KindOf(err)
+			if kind == llm.ErrRateLimited || (kind == llm.ErrUnavailable && l.modelListed(ctx, ref)) {
+				if delay, retryable := transientRetryDelay(err, retries); retryable && delay <= maxPrimaryRetryBackoff && budget.take(delay) {
+					retries++
+					timer := time.NewTimer(delay)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return ref, llm.Response{}, ctx.Err()
+					case <-timer.C:
+					}
+					continue
+				}
+			}
 		}
 		next, ok := l.failover(ctx, a, ss, ref, err, tried)
 		if !ok {

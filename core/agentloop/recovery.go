@@ -66,9 +66,10 @@ type turnState struct {
 	successes    map[string]llm.ToolResult
 	stop, parked bool
 	// partial: the answer text the cancelled model call had streamed.
-	partial  string
-	replans  int
-	progress int
+	partial       string
+	replans       int
+	progress      int
+	continuations int
 }
 
 // previous is the result a call had before a restart, when the resumed
@@ -154,6 +155,8 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 						s.replans++
 					case "progress":
 						s.progress++
+					case "continue":
+						s.continuations++
 					}
 				}
 			}
@@ -165,6 +168,7 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 			}
 		case session.TypeToolCall:
 			s.progress = 0
+			s.continuations = 0
 			var d session.ToolCallData
 			if e.Decode(&d) != nil {
 				return fmt.Errorf("工具调用记录损坏，请核对执行结果。")

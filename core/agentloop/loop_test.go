@@ -1366,3 +1366,299 @@ func TestStoppedStreamKeepsThePartialAnswer(t *testing.T) {
 		t.Fatalf("the next turn does not see the partial answer: %+v", reqs[len(reqs)-1].Messages)
 	}
 }
+
+type stubCompactor struct {
+	mu      sync.Mutex
+	reasons []string
+	commit  func(reason string) bool
+}
+
+func (c *stubCompactor) Compact(ctx context.Context, a *agent.Agent, ss *session.Session, model llm.ModelRef, reason string) error {
+	_, err := c.CompactWithResult(ctx, a, ss, model, reason)
+	return err
+}
+
+func (c *stubCompactor) CompactWithResult(_ context.Context, a *agent.Agent, ss *session.Session, _ llm.ModelRef, reason string) (bool, error) {
+	c.mu.Lock()
+	c.reasons = append(c.reasons, reason)
+	commit := c.commit(reason)
+	c.mu.Unlock()
+	if !commit {
+		return false, nil
+	}
+	_, err := ss.Append(session.TypeCompaction, a.ID(), session.CompactionData{Summary: "compacted:" + reason, UptoSeq: ss.LastSeq()})
+	return err == nil, err
+}
+
+func TestOverflowCompactionRunsAfterSkippedOrCommittedThresholdCompaction(t *testing.T) {
+	t.Parallel()
+	for _, thresholdCommits := range []bool{false, true} {
+		t.Run(fmt.Sprintf("thresholdCommits=%v", thresholdCommits), func(t *testing.T) {
+			// Tiny threshold so the very first step triggers threshold compaction.
+			e := configuredEnv(t, t.TempDir(), map[string]any{"compactThreshold": 0.0001, "defaultWindow": 100})
+			comp := &stubCompactor{commit: func(reason string) bool {
+				return reason == "overflow" || thresholdCommits
+			}}
+			e.h.Root().MustProvide(agentloop.CompactionKey, comp)
+
+			ad, _ := e.llms.Get("claude-code")
+			m := ad.(*mock.Adapter)
+			var attempts atomic.Int32
+			m.Script = func(req llm.Request) (llm.Response, error) {
+				if attempts.Add(1) == 1 {
+					return llm.Response{}, &llm.Error{Kind: llm.ErrContextOverflow, Provider: "claude-code", Message: "context length exceeded"}
+				}
+				return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "recovered"), StopReason: "end"}, nil
+			}
+
+			a, err := e.agents.Create(agent.Spec{Name: "Compact"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: strings.Repeat("hello world ", 40)}, nil)
+			if err != nil || end.Status != "completed" || end.Text != "recovered" {
+				t.Fatalf("expected recovery after overflow compaction, got end=%+v err=%v", end, err)
+			}
+			if attempts.Load() != 2 {
+				t.Fatalf("model attempts = %d, want 2", attempts.Load())
+			}
+			comp.mu.Lock()
+			gotReasons := strings.Join(comp.reasons, ",")
+			comp.mu.Unlock()
+			if gotReasons != "threshold,overflow" {
+				t.Fatalf("compaction reasons = %q, want threshold,overflow", gotReasons)
+			}
+		})
+	}
+}
+
+func TestParallelDelegateExecutionAndConflictSerialization(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+
+	var (
+		active atomic.Int32
+		peak   atomic.Int32
+		mu     sync.Mutex
+		order  []string
+	)
+	recordPeak := func() {
+		n := active.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+	}
+
+	var gate atomic.Pointer[chan struct{}]
+	var started atomic.Int32
+	reg.Register(e.h.Root(), &tools.Tool{
+		Name:     "delegate",
+		Category: tools.CategoryNone,
+		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+			recordPeak()
+			defer active.Add(-1)
+			if ch := gate.Load(); ch != nil {
+				if started.Add(1) == 2 {
+					close(*ch)
+				}
+				select {
+				case <-*ch:
+				case <-time.After(2 * time.Second):
+					t.Error("non-conflicting delegate calls did not run in parallel")
+				}
+			} else {
+				time.Sleep(25 * time.Millisecond)
+			}
+			mu.Lock()
+			order = append(order, call.String("task"))
+			mu.Unlock()
+			return tools.Text("done:" + call.String("task")), nil
+		},
+	})
+
+	a, err := e.agents.Create(agent.Spec{Name: "Coordinator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Part 1: non-conflicting delegates (distinct task_id) execute concurrently.
+	ch := make(chan struct{})
+	gate.Store(&ch)
+	step := 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step++
+		if step == 1 {
+			return llm.Response{
+				StopReason: "tool_use",
+				Message: llm.Message{
+					Role: llm.RoleAssistant,
+					Parts: []llm.Part{
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "d1", Name: "delegate", Args: json.RawMessage(`{"task":"a","task_id":"1"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "d2", Name: "delegate", Args: json.RawMessage(`{"task":"b","task_id":"2"}`)}},
+					},
+				},
+			}, nil
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "parallel ok")}, nil
+	}
+	send(t, a, "run parallel")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+	if peak.Load() != 2 {
+		t.Fatalf("non-conflicting delegate peak = %d, want 2", peak.Load())
+	}
+
+	// Part 2: conflicting delegates (same task_id, normalized "#7" vs "7") serialize.
+	gate.Store(nil)
+	peak.Store(0)
+	mu.Lock()
+	order = nil
+	mu.Unlock()
+	step = 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step++
+		if step == 1 {
+			return llm.Response{
+				StopReason: "tool_use",
+				Message: llm.Message{
+					Role: llm.RoleAssistant,
+					Parts: []llm.Part{
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "delegate", Args: json.RawMessage(`{"task":"first","task_id":"#7"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c2", Name: "delegate", Args: json.RawMessage(`{"task":"second","task_id":"7"}`)}},
+					},
+				},
+			}, nil
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "serial ok")}, nil
+	}
+	send(t, a, "run conflicting")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+	if peak.Load() != 1 {
+		t.Fatalf("conflicting delegate peak = %d, want 1", peak.Load())
+	}
+	mu.Lock()
+	gotOrder := strings.Join(order, ",")
+	mu.Unlock()
+	if gotOrder != "first,second" {
+		t.Fatalf("conflicting delegate order = %q, want first,second", gotOrder)
+	}
+}
+
+func TestPrimaryShortRetryBeforeFailover(t *testing.T) {
+	t.Parallel()
+	t.Run("recovers on primary without failover", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		primaryAd, _ := e.llms.Get("claude-code")
+		backupAd, _ := e.llms.Get("codex")
+		pm := primaryAd.(*mock.Adapter)
+		bm := backupAd.(*mock.Adapter)
+
+		var primaryCalls, backupCalls atomic.Int32
+		pm.Script = func(llm.Request) (llm.Response, error) {
+			if primaryCalls.Add(1) == 1 {
+				return llm.Response{}, &llm.Error{Kind: llm.ErrRateLimited, Provider: "claude-code", RetryAfter: 5 * time.Millisecond, Message: "transient 429"}
+			}
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "from primary"), StopReason: "end"}, nil
+		}
+		bm.Script = func(llm.Request) (llm.Response, error) {
+			backupCalls.Add(1)
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "from backup"), StopReason: "end"}, nil
+		}
+		a, _ := e.agents.Create(agent.Spec{Name: "RetryPrimary"})
+		ss, _ := a.Session()
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "hi"}, nil)
+		if err != nil || end.Status != "completed" || end.Text != "from primary" {
+			t.Fatalf("end=%+v err=%v", end, err)
+		}
+		if primaryCalls.Load() != 2 || backupCalls.Load() != 0 {
+			t.Fatalf("primaryCalls=%d backupCalls=%d, want 2 and 0", primaryCalls.Load(), backupCalls.Load())
+		}
+		if _, switched := ss.Last(session.TypeModelSwitched); switched {
+			t.Fatal("unexpected failover after transient primary hiccup")
+		}
+	})
+
+	t.Run("fails over after primary short retry still fails", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		primaryAd, _ := e.llms.Get("claude-code")
+		backupAd, _ := e.llms.Get("codex")
+		pm := primaryAd.(*mock.Adapter)
+		bm := backupAd.(*mock.Adapter)
+
+		var primaryCalls, backupCalls atomic.Int32
+		pm.Script = func(llm.Request) (llm.Response, error) {
+			primaryCalls.Add(1)
+			return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: "claude-code", RetryAfter: 5 * time.Millisecond, Message: "503"}
+		}
+		bm.Script = func(llm.Request) (llm.Response, error) {
+			backupCalls.Add(1)
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "from backup"), StopReason: "end"}, nil
+		}
+		a, _ := e.agents.Create(agent.Spec{Name: "FailoverAfterRetry"})
+		ss, _ := a.Session()
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "hi"}, nil)
+		if err != nil || end.Status != "completed" || end.Text != "from backup" {
+			t.Fatalf("end=%+v err=%v", end, err)
+		}
+		if primaryCalls.Load() != 2 || backupCalls.Load() != 1 {
+			t.Fatalf("primaryCalls=%d backupCalls=%d, want 2 and 1", primaryCalls.Load(), backupCalls.Load())
+		}
+		if _, switched := ss.Last(session.TypeModelSwitched); !switched {
+			t.Fatal("expected model switch event after failover")
+		}
+	})
+}
+
+func TestMaxTokensAutoContinuation(t *testing.T) {
+	t.Parallel()
+	t.Run("continues truncated text and stitches full answer", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		ad, _ := e.llms.Get("claude-code")
+		m := ad.(*mock.Adapter)
+		var step atomic.Int32
+		m.Script = func(req llm.Request) (llm.Response, error) {
+			switch step.Add(1) {
+			case 1:
+				return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "Part 1 "), StopReason: "max_tokens"}, nil
+			default:
+				if !strings.Contains(req.Messages[len(req.Messages)-1].Text(), "Continue directly") {
+					t.Errorf("missing continuation prompt: %+v", req.Messages[len(req.Messages)-1])
+				}
+				return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "Part 2."), StopReason: "end"}, nil
+			}
+		}
+		a, _ := e.agents.Create(agent.Spec{Name: "Continue"})
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{
+			Text:               "write long answer",
+			AcceptanceCriteria: []string{"answer:Part 1 Part 2."},
+		}, nil)
+		if err != nil || end.Status != "completed" || end.Steps != 2 || end.Text != "Part 1 Part 2." {
+			t.Fatalf("end=%+v err=%v", end, err)
+		}
+	})
+
+	t.Run("caps auto-continuation after two retries", func(t *testing.T) {
+		e := newEnv(t, t.TempDir())
+		ad, _ := e.llms.Get("claude-code")
+		m := ad.(*mock.Adapter)
+		var step atomic.Int32
+		m.Script = func(llm.Request) (llm.Response, error) {
+			n := step.Add(1)
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, fmt.Sprintf("chunk%d ", n)), StopReason: "max_tokens"}, nil
+		}
+		a, _ := e.agents.Create(agent.Spec{Name: "Cap"})
+		end, err := agentloop.RunInput(t.Context(), e.h.Root(), a, agent.Input{Text: "write endless text"}, nil)
+		if err != nil || end.Status != "incomplete" || end.StopReason != "max_tokens" || end.Steps != 3 || end.Text != "chunk1 chunk2 chunk3 " {
+			t.Fatalf("end=%+v err=%v", end, err)
+		}
+	})
+}

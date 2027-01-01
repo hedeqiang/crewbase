@@ -67,6 +67,20 @@ func (s *sentLog) get(agentID, sess string) (sentEntry, bool) {
 	return e, ok
 }
 
+func (s *sentLog) markNotReusable(agentID, sess string) {
+	k := offerKey(agentID, sess)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.m[k]
+	if !ok || e.req == nil || !e.req.ReusablePrefix {
+		return
+	}
+	cp := *e.req
+	cp.ReusablePrefix = false
+	e.req = &cp
+	s.m[k] = e
+}
+
 // sentFile is the session side file keeping, per agent, what the last
 // sent request had beyond what the log re-derives (see sentNote), so the
 // context map is right after a restart too.

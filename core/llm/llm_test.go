@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -126,5 +127,49 @@ func TestEstimateToolSchemaCacheMatchesMarshal(t *testing.T) {
 		if got := estimateToolSchema(ts); got != want {
 			t.Fatalf("%s warm: got %d, want %d", ts.Name, got, want)
 		}
+	}
+}
+
+func TestPromptCacheKeyAndReminders(t *testing.T) {
+	if PromptCacheKey("", "s1") != "" || PromptCacheKey("a1", "") != "" {
+		t.Fatal("empty id should produce empty key")
+	}
+	k1 := PromptCacheKey("agent-1", "sess-1")
+	k2 := PromptCacheKey("agent-1", "sess-1")
+	k3 := PromptCacheKey("agent-1", "sess-2")
+	if len(k1) != 64 || k1 != k2 || k1 == k3 {
+		t.Fatalf("unexpected cache keys: %q %q %q", k1, k2, k3)
+	}
+
+	if FormatReminders(nil) != "" || FormatReminders([]string{"", "   "}) != "" {
+		t.Fatal("blank reminders should format empty")
+	}
+	block := FormatReminders([]string{"Task 1 open", "  ", "Goal round 2/5"})
+	if block != "<system-reminder>\nTask 1 open\n\nGoal round 2/5\n</system-reminder>" {
+		t.Fatalf("unexpected block: %q", block)
+	}
+
+	// Trailing user message gets an appended part without mutating original slice.
+	origUser := []Message{TextMessage(RoleUser, "hi")}
+	gotUser := ApplyReminders(origUser, []string{"note"})
+	if len(origUser[0].Parts) != 1 {
+		t.Fatal("mutated original user message parts")
+	}
+	if len(gotUser) != 1 || len(gotUser[0].Parts) != 2 || !strings.Contains(gotUser[0].Parts[1].Text, "<system-reminder>") {
+		t.Fatalf("unexpected user reminders: %+v", gotUser)
+	}
+
+	// Trailing tool message gets a trailing RoleUser message.
+	origTool := []Message{{Role: RoleTool, Parts: []Part{{Type: "tool_result", ToolResult: &ToolResult{CallID: "c1", Content: "ok"}}}}}
+	gotTool := ApplyReminders(origTool, []string{"note"})
+	if len(origTool) != 1 || len(gotTool) != 2 || gotTool[1].Role != RoleUser || !strings.Contains(gotTool[1].Text(), "<system-reminder>") {
+		t.Fatalf("unexpected tool reminders: %+v", gotTool)
+	}
+
+	// EstimateRequest includes Reminders tokens.
+	base := Request{System: "sys", Messages: origUser}
+	withRem := Request{System: "sys", Messages: origUser, Reminders: []string{"extra dynamic status reminder text"}}
+	if EstimateRequest(withRem) <= EstimateRequest(base) {
+		t.Fatalf("EstimateRequest did not account for Reminders: %d vs %d", EstimateRequest(withRem), EstimateRequest(base))
 	}
 }

@@ -210,6 +210,13 @@ type Request struct {
 	// Store keeps an adapter's state for this agent's conversation (see
 	// PrefixKeeper); nil outside a session.
 	Store Store `json:"-"`
+	// PromptCacheKey is a stable opaque cache-routing key derived from
+	// agent and session identity (see PromptCacheKey).
+	PromptCacheKey string `json:"-"`
+	// Reminders holds transient per-step context blocks appended as a
+	// <system-reminder> tail on the outgoing request's final message
+	// without modifying System or persisting to the session log.
+	Reminders []string `json:"-"`
 }
 
 // Provider-hosted tools an agent may enable. They run on the provider's
@@ -671,6 +678,9 @@ func EstimateRequest(req Request) int {
 		for _, p := range m.Parts {
 			n += EstimatePart(p)
 		}
+	}
+	if block := FormatReminders(req.Reminders); block != "" {
+		n += EstimateTokens(block) + 4
 	}
 	for _, t := range req.Tools {
 		if t.Deferred { // outside the context until the model loads it

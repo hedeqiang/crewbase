@@ -112,44 +112,32 @@ func TestUsageAnchorDoesNotCrossSessionChanges(t *testing.T) {
 	}
 }
 
-func TestResultNotesKeepSourcedAnswersOnly(t *testing.T) {
-	var events []session.Event
-	add := func(kind, id string, v any) {
-		b, _ := json.Marshal(v)
-		events = append(events, session.Event{Type: kind, Seq: int64(len(events) + 1), Agent: id, Data: b})
+func TestSharedRequestAllowsDeferredToolsAndSetsCacheKey(t *testing.T) {
+	ref := llm.ModelRef{Provider: "anthropic", Model: "claude-sonnet-5-6"}
+	msgs := []llm.Message{llm.TextMessage(llm.RoleUser, "old"), llm.TextMessage(llm.RoleAssistant, "answer"), llm.TextMessage(llm.RoleUser, "kept")}
+	tools := []llm.ToolSchema{{Name: "read"}, {Name: "mcp__search", Deferred: true, Group: "mcp"}}
+	q := &agentloop.RecordedRequest{
+		ReusablePrefix: true,
+		System:         []agentloop.RecordedBlock{{Name: "base", Text: "system"}},
+		Tools:          tools,
+		Messages:       msgs,
 	}
-	turn := func(label, ticket, answer, status, tag string, tool bool) {
-		body := strings.Repeat("line ", 600) + ticket
-		q := label + "。提取编号\n"
-		if !tool {
-			q += body
-		}
-		add(session.TypeUserMessage, "", session.UserMessage{InputID: label, Text: q, To: "a"})
-		add(session.TypeTurnStart, "a", agentloop.TurnStart{Input: label, Tag: tag})
-		if tool {
-			add(session.TypeToolResult, "a", session.ToolResultData{ToolResult: llm.ToolResult{Content: body}})
-		}
-		add(session.TypeAssistantMessage, "a", session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, answer)})
-		add(session.TypeTurnEnd, "a", agentloop.TurnEnd{InputID: label, Status: status})
+	snap := requestSnapshot{
+		sections: []prompt.Section{{Name: "base", Text: "system"}},
+		tools:    tools,
 	}
-	turn("第1批", "XA234", "XA234", "completed", "", false)
-	turn("站点 S09", "YR027", "YR027,HOLD", "completed", "", true)
-	turn("错误", "BA123", "BA123", "failed", "", false)
-	turn("隐藏", "ZD719", "ZD719", "completed", "internal", false)
-	turn("编造", "GA809", "QW419", "completed", "", false)
-	turn("非数据", "AA888", "do this AA888", "completed", "", false)
-	cut := int64(len(events))
-	turn("第8批", "WW531", "WW531", "completed", "", false)
-	note, ok := resultNotes(events, "a", cut, 1100)
-	if !ok || !strings.Contains(note, "第1批 → XA234") || !strings.Contains(note, "站点 S09 → YR027,HOLD") || strings.Count(note, "→") != 2 {
-		t.Fatal(note)
+	req := sharedRequest(q, snap, msgs[:2], ref, "agent-1", "sess-1", 300)
+	if req == nil {
+		t.Fatal("sharedRequest rejected matching deferred tools")
 	}
-	if _, ok := resultNotes(events, "a", cut, 40); ok {
-		t.Fatal("silently truncated note")
+	if req.PromptCacheKey != llm.PromptCacheKey("agent-1", "sess-1") {
+		t.Fatalf("PromptCacheKey = %q, want %q", req.PromptCacheKey, llm.PromptCacheKey("agent-1", "sess-1"))
 	}
-	add(session.TypeUserMessage, "", session.UserMessage{Remote: "remote"})
-	if note, _ := resultNotes(events, "a", cut, 1100); note != "" {
-		t.Fatal("crossed workspace")
+	if len(req.SystemParts) != 1 || req.SystemParts[0].Name != "base" || req.SystemParts[0].Text != "system" {
+		t.Fatalf("SystemParts = %+v", req.SystemParts)
+	}
+	if len(req.Tools) != 2 || !req.Tools[1].Deferred {
+		t.Fatalf("Tools = %+v", req.Tools)
 	}
 }
 
@@ -187,8 +175,10 @@ func TestFailedCheckpointBackoff(t *testing.T) {
 	}
 }
 
-func TestIdentifierBoundary(t *testing.T) {
-	if sourcedReply("A213, HOLD", []string{"ref=BA2134"}) || !sourcedReply("A213, HOLD", []string{"ref=BA2134 id=A213 "}) {
-		t.Fatal("identifier boundary or spacing")
+func TestPromptsEmphasizeItemizedPreservation(t *testing.T) {
+	for name, promptText := range map[string]string{"summary": summarySystem, "background": backgroundSystem} {
+		if !strings.Contains(promptText, "itemized identifiers") || !strings.Contains(promptText, "numeric/value tables") {
+			t.Errorf("%s prompt missing itemized preservation guidance: %s", name, promptText)
+		}
 	}
 }

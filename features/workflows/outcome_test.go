@@ -12,7 +12,7 @@ func TestIncompleteAgentHaltsWorkflow(t *testing.T) {
 		t.Run(tc.stop, func(t *testing.T) {
 			e := newEnv(t, t.TempDir())
 			e.mock.Script = func(req llm.Request) (llm.Response, error) {
-				if len(e.mock.Requests()) == 1 {
+				if req.Agent == "pia" {
 					return llm.Response{StopReason: tc.stop, Message: llm.TextMessage(llm.RoleAssistant, tc.text)}, nil
 				}
 				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "ok")}, nil
@@ -26,8 +26,12 @@ func TestIncompleteAgentHaltsWorkflow(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := e.wait(t, run.ID)
-			if r.Status != workflows.StatusFailed || len(e.mock.Requests()) != 1 {
-				t.Errorf("status=%v, second step received=%q, requests=%d", r.Status, userTexts(t, e, run.ID, "ana"), len(e.mock.Requests()))
+			wantReqs := 1
+			if tc.stop == "max_tokens" && tc.text != "" {
+				wantReqs = 3 // initial truncated reply + 2 auto-continuations
+			}
+			if r.Status != workflows.StatusFailed || len(userTexts(t, e, run.ID, "ana")) != 0 || len(e.mock.Requests()) != wantReqs {
+				t.Errorf("status=%v, second step received=%q, requests=%d (want %d)", r.Status, userTexts(t, e, run.ID, "ana"), len(e.mock.Requests()), wantReqs)
 			}
 		})
 	}

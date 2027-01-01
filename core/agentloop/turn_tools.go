@@ -19,17 +19,45 @@ import (
 
 const maxParallelTools = 8
 
+type parallelKind uint8
+
+const (
+	parallelNone parallelKind = iota
+	parallelRead
+	parallelDelegate
+)
+
 type preparedCall struct {
 	call     tools.Call
-	parallel bool
+	parallel parallelKind
+	// For delegate calls: optional conflict keys that must not overlap in one
+	// parallel batch (same board task_id, worktree, or named teammate).
+	taskID   string
+	target   string
+	worktree string
 }
 
 func isStatefulTool(name string) bool {
 	switch name {
-	case ToolSearchName, CallToolName, "delegate", "handover", "wait_for_member", "ask_user", "task_plan", "plan_propose", llm.NativeComputer:
+	case ToolSearchName, CallToolName, "handover", "wait_for_member", "ask_user", "task_plan", "plan_propose", llm.NativeComputer:
 		return true
 	}
 	return strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_")
+}
+
+func parseDelegateConflictKeys(args json.RawMessage) (taskID, target, worktree string, ok bool) {
+	if len(args) == 0 {
+		return "", "", "", true
+	}
+	var p struct {
+		TaskID   string `json:"task_id"`
+		Agent    string `json:"agent"`
+		Worktree string `json:"worktree"`
+	}
+	if json.Unmarshal(args, &p) != nil {
+		return "", "", "", false
+	}
+	return strings.TrimPrefix(strings.TrimSpace(p.TaskID), "#"), strings.TrimSpace(p.Agent), strings.TrimSpace(p.Worktree), true
 }
 
 func safeToolCategory(t *tools.Tool, call tools.Call) (cat string, ok bool) {
@@ -48,25 +76,31 @@ func safeToolCategory(t *tools.Tool, call tools.Call) (cat string, ok bool) {
 	return cat, true
 }
 
-func (l *loop) canRunParallel(agentID string, ss *session.Session, ssKind string, call tools.Call) bool {
+func (l *loop) parallelMode(agentID string, ss *session.Session, ssKind string, call tools.Call) parallelKind {
 	if isStatefulTool(call.Name) {
-		return false
+		return parallelNone
 	}
 	t, ok := l.toolsReg.Get(agentID, call.Name)
 	if !ok || t == nil {
-		return false
+		return parallelNone
 	}
 	if !t.AvailableIn(ssKind) {
-		return false
+		return parallelNone
 	}
 	if offered, gated := l.offers.get(agentID, ss.ID()); gated && !offered[call.Name] {
-		return false
+		return parallelNone
 	}
 	cat, ok := safeToolCategory(t, call)
 	if !ok {
-		return false
+		return parallelNone
 	}
-	return cat == tools.CategoryRead || cat == tools.CategoryNone
+	if cat != tools.CategoryRead && cat != tools.CategoryNone {
+		return parallelNone
+	}
+	if call.Name == "delegate" {
+		return parallelDelegate
+	}
+	return parallelRead
 }
 
 // runToolCalls executes a step's tool calls, running consecutive batches of >=2
@@ -100,8 +134,19 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 				return ctx.Err() == nil && l.authorizedIM(a, in)
 			}
 		}
-		par := len(calls) > 1 && l.canRunParallel(agentID, ss, ssKind, c)
-		prep[i] = preparedCall{call: c, parallel: par}
+		par := parallelNone
+		var taskID, target, worktree string
+		if len(calls) > 1 {
+			par = l.parallelMode(agentID, ss, ssKind, c)
+			if par == parallelDelegate {
+				var ok bool
+				taskID, target, worktree, ok = parseDelegateConflictKeys(c.Args)
+				if !ok {
+					par = parallelNone
+				}
+			}
+		}
+		prep[i] = preparedCall{call: c, parallel: par, taskID: taskID, target: target, worktree: worktree}
 	}
 
 	// A batch may wait on an earlier tool or approval. Respect a mode
@@ -137,10 +182,10 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		if exe.Parked {
 			l.parkedNow(agentID, ss.ID(), exe)
 		} else {
-			// A timed read of a quiet remote PTY is a legitimate wait. Keep
-			// the failure, short-poll and overall turn limits in force.
+			// A timed read of a quiet remote PTY is a legitimate wait. Clear
+			// repeat/cycle counters while keeping failure limits in force.
 			if c.Remote != "" && !exe.Result.IsError && sshReadWait(c.Name, c.Args) >= 5000 && strings.HasPrefix(exe.Result.Content, "[PTY active") {
-				state.watch = stuckWatch{}
+				state.watch.resetRepeats()
 			} else {
 				state.watch.see(c.Name, c.Args, exe.Result)
 				state.strategy.observe(c.Name, exe.Result, exe.Denied)
@@ -163,16 +208,54 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			i++
 			continue
 		}
-		if len(state.successes) > 0 || !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
+		if len(state.successes) > 0 || prep[i].parallel == parallelNone || i+1 == len(prep) || prep[i+1].parallel != prep[i].parallel {
 			state.successes = nil // a call runs: results from before the restart may be stale now
 			exe := run(prep[i].call)
 			fold(prep[i].call, exe)
 			i++
 			continue
 		}
-		j := i + 2
-		for j < len(prep) && prep[j].parallel {
-			j++
+		kind := prep[i].parallel
+		j := i + 1
+		if kind == parallelDelegate {
+			seenTasks := map[string]bool{}
+			seenTargets := map[string]bool{}
+			seenWorktrees := map[string]bool{}
+			recordKeys := func(pc preparedCall) bool {
+				if pc.taskID != "" && seenTasks[pc.taskID] {
+					return false
+				}
+				if pc.target != "" && seenTargets[pc.target] {
+					return false
+				}
+				if pc.worktree != "" && seenWorktrees[pc.worktree] {
+					return false
+				}
+				if pc.taskID != "" {
+					seenTasks[pc.taskID] = true
+				}
+				if pc.target != "" {
+					seenTargets[pc.target] = true
+				}
+				if pc.worktree != "" {
+					seenWorktrees[pc.worktree] = true
+				}
+				return true
+			}
+			recordKeys(prep[i])
+			for j < len(prep) && prep[j].parallel == kind && recordKeys(prep[j]) {
+				j++
+			}
+		} else {
+			for j < len(prep) && prep[j].parallel == kind {
+				j++
+			}
+		}
+		if j == i+1 {
+			exe := run(prep[i].call)
+			fold(prep[i].call, exe)
+			i++
+			continue
 		}
 		batch := prep[i:j]
 		res := make([]tools.Execution, len(batch))
@@ -217,6 +300,7 @@ type stuckWatch struct {
 	window   []string
 	cycles   int
 	lastSig  string
+	lastTool string
 	repeats  int // consecutive identical call+result
 	failures int // consecutive failing calls
 	nudged   bool
@@ -224,11 +308,34 @@ type stuckWatch struct {
 
 // Thresholds.
 const (
-	stuckRepeatNudge = 3
-	stuckRepeatStop  = 5
-	stuckFailNudge   = 6
-	stuckFailStop    = 10
+	stuckRepeatNudge     = 3
+	stuckRepeatStop      = 5
+	stuckPollRepeatNudge = 8
+	stuckPollRepeatStop  = 15
+	stuckFailNudge       = 6
+	stuckFailStop        = 10
 )
+
+func isPollingTool(name string) bool {
+	switch name {
+	case "job_output", "job_list":
+		return true
+	}
+	return false
+}
+
+// resetRepeats clears repeat and cycle counters (e.g. for legitimate long
+// remote PTY waits) while preserving consecutive failure tracking.
+func (w *stuckWatch) resetRepeats() {
+	w.window = nil
+	w.cycles = 0
+	w.lastSig = ""
+	w.lastTool = ""
+	w.repeats = 0
+	if w.failures < stuckFailNudge {
+		w.nudged = false
+	}
+}
 
 type stuckAction int
 
@@ -264,30 +371,39 @@ func (w *stuckWatch) see(name string, args json.RawMessage, r tools.Result) {
 	} else {
 		w.lastSig, w.repeats = sig, 1
 	}
+	w.lastTool = name
 	if r.IsError {
 		w.failures++
 	} else {
 		w.failures = 0
 	}
+	repeatNudge := stuckRepeatNudge
+	if w.failures == 0 && isPollingTool(name) {
+		repeatNudge = stuckPollRepeatNudge
+	}
 	// Reset nudged once the agent makes progress (a non-repeated succeeding
 	// call), so a subsequent stall later in the turn gets nudged again.
-	if w.repeats < stuckRepeatNudge && w.cycles < stuckRepeatNudge && w.failures == 0 {
+	if w.repeats < repeatNudge && w.cycles < repeatNudge && w.failures == 0 {
 		w.nudged = false
 	}
 }
 
 func (w *stuckWatch) verdict() stuckVerdict {
+	repeatNudge, repeatStop := stuckRepeatNudge, stuckRepeatStop
+	if w.failures == 0 && isPollingTool(w.lastTool) {
+		repeatNudge, repeatStop = stuckPollRepeatNudge, stuckPollRepeatStop
+	}
 	switch {
-	case w.repeats >= stuckRepeatStop:
+	case w.repeats >= repeatStop:
 		return stuckVerdict{stuckStop, fmt.Sprintf("已停止：连续 %d 次用相同参数调用同一个工具，结果都一样，Agent 在原地打转。请给它更具体的指示，或换个做法。", w.repeats)}
-	case w.cycles >= stuckRepeatStop:
+	case w.cycles >= repeatStop:
 		return stuckVerdict{stuckStop, "已停止：多组工具调用反复返回相同结果，请检查任务条件。"}
-	case !w.nudged && w.cycles >= stuckRepeatNudge:
+	case !w.nudged && w.cycles >= repeatNudge:
 		w.nudged = true
 		return stuckVerdict{stuckNudge, "[watchdog] A cycle of tool calls is returning unchanged results. Re-plan using existing evidence, try a different check, or report the blocker."}
 	case w.failures >= stuckFailStop:
 		return stuckVerdict{stuckStop, fmt.Sprintf("已停止：连续 %d 次工具调用失败。请查看最近的错误，给 Agent 更具体的指示或放宽权限后再继续。", w.failures)}
-	case !w.nudged && w.repeats >= stuckRepeatNudge:
+	case !w.nudged && w.repeats >= repeatNudge:
 		w.nudged = true
 		return stuckVerdict{stuckNudge, fmt.Sprintf("[watchdog] You have made the same tool call with the same arguments %d times and got the same result each time. "+
 			"Repeating it will not change the outcome. Stop, think about why, and try a different approach — or, if you are blocked, explain what you need and end your turn.", w.repeats)}

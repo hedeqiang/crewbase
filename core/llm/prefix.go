@@ -1,5 +1,12 @@
 package llm
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strings"
+)
+
 // Append-only history, for providers that drop work when the start of a
 // conversation changes (OpenAI's newer models drop the reasoning items
 // that follow a changed prefix; guide "Keep the prefix unchanged").
@@ -34,4 +41,48 @@ type Store interface {
 type SystemPart struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
+}
+
+// PromptCacheKey returns a stable, opaque routing key for an agent's
+// conversation in a session: hex-encoded sha256(agentID + ":" + sessionID).
+// Returns "" when either identifier is empty.
+func PromptCacheKey(agentID, sessionID string) string {
+	if agentID == "" || sessionID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(agentID + ":" + sessionID))
+	return hex.EncodeToString(sum[:])
+}
+
+// FormatReminders wraps non-empty reminders in a <system-reminder> block.
+func FormatReminders(reminders []string) string {
+	var clean []string
+	for _, r := range reminders {
+		if s := strings.TrimSpace(r); s != "" {
+			clean = append(clean, s)
+		}
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	return "<system-reminder>\n" + strings.Join(clean, "\n\n") + "\n</system-reminder>"
+}
+
+// ApplyReminders appends a <system-reminder> tail block to messages without
+// mutating the input slice or any message's Parts slice. When the final
+// message has RoleUser, the reminder is appended as an additional text part on
+// that message; otherwise a trailing RoleUser message is appended.
+func ApplyReminders(messages []Message, reminders []string) []Message {
+	block := FormatReminders(reminders)
+	if block == "" {
+		return messages
+	}
+	out := slices.Clone(messages)
+	if n := len(out); n > 0 && out[n-1].Role == RoleUser {
+		parts := slices.Clone(out[n-1].Parts)
+		parts = append(parts, Part{Type: "text", Text: block})
+		out[n-1].Parts = parts
+		return out
+	}
+	return append(out, TextMessage(RoleUser, block))
 }

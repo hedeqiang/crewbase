@@ -830,3 +830,104 @@ func TestBackgroundDoesNotShortenOversizedUserInstructions(t *testing.T) {
 		t.Fatalf("oversized candidate sent or committed: calls=%d end=%+v", e.sums.Load(), end)
 	}
 }
+
+func TestCompactWithResultDistinguishesSkippedAndOverflow(t *testing.T) {
+	e := newEnv(t, t.TempDir(), nil)
+	a, err := e.agents.Create(agent.Spec{Name: "Overflow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	send(t, a, ss.ID(), "short one")
+	send(t, a, ss.ID(), "short two")
+	ref := llm.ModelRef{Provider: "tiny", Model: "default"}
+
+	// Threshold compaction on a tiny cut is skipped by checkSavings and reports compacted=false.
+	did, err := e.comp.CompactWithResult(t.Context(), a, ss, ref, "threshold")
+	if err != nil || did || len(compactions(ss.Events())) != 0 {
+		t.Fatalf("threshold skip: did=%v err=%v comps=%d", did, err, len(compactions(ss.Events())))
+	}
+	// Overflow compaction bypasses checkSavings and reports compacted=true.
+	did, err = e.comp.CompactWithResult(t.Context(), a, ss, ref, "overflow")
+	if err != nil || !did || len(compactions(ss.Events())) != 1 {
+		t.Fatalf("overflow commit: did=%v err=%v comps=%d", did, err, len(compactions(ss.Events())))
+	}
+}
+
+type statelessPrefixKeeper struct {
+	*mock.Adapter
+}
+
+func (statelessPrefixKeeper) Kind() string            { return "api" }
+func (statelessPrefixKeeper) KeepsPrefix(string) bool { return true }
+
+func (s statelessPrefixKeeper) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+	resp, err := s.Adapter.Stream(ctx, req, onChunk)
+	if err == nil {
+		resp.Usage = llm.Usage{InputTokens: 85_000, OutputTokens: 50, CacheRead: 80_000, Estimated: false}
+	}
+	return resp, err
+}
+
+type testCatalog map[string]llm.CatalogEntry
+
+func (c testCatalog) Lookup(id string) (llm.CatalogEntry, bool) {
+	e, ok := c[id]
+	return e, ok
+}
+
+func TestBackgroundAdaptiveHitsSharedPrefixForStatelessPrefixKeeper(t *testing.T) {
+	var keeper *mock.Adapter
+	e := newEnv(t, t.TempDir(), map[string]any{
+		"keepRecentTokens": 60,
+		"backgroundTokens": 6000,
+		"summaryMaxTokens": 120,
+	}, func(load func(kernel.Spec, map[string]any)) {
+		load(kernel.Spec{Name: "prefix-keeper-provider", Inject: []string{llm.ServiceKey}, Apply: func(c *kernel.Context) error {
+			keeper = mock.New("claude-keeper", 200_000)
+			reg := kernel.Use[*llm.Registry](c, llm.ServiceKey)
+			reg.SetCatalog(c, testCatalog{
+				"default": {Pricing: &llm.Pricing{Input: 3.0, Output: 15.0, CacheRead: 0.3, CacheWrite: 3.75}},
+			})
+			return reg.Register(c, statelessPrefixKeeper{Adapter: keeper})
+		}}, nil)
+	})
+	keeper.Script = func(req llm.Request) (llm.Response, error) {
+		last := req.Messages[len(req.Messages)-1].Text()
+		if strings.Contains(last, compaction.SummaryMarker) {
+			return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "Shared prefix summary.")}, nil
+		}
+		return llm.Response{
+			StopReason: "end",
+			Message:    llm.TextMessage(llm.RoleAssistant, "acknowledged"),
+			Usage:      llm.Usage{InputTokens: 85_000, OutputTokens: 50, CacheRead: 80_000},
+		}, nil
+	}
+	ref := llm.ModelRef{Provider: "claude-keeper", Model: "default"}
+	a, err := e.agents.Create(agent.Spec{Name: "Shared", Models: []llm.ModelRef{ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	// Drive several large turns + a small kept turn (>= keepRecentTokens) so
+	// LastSent records a warm, reusable prefix with high removed-to-total ratio.
+	for i := range 8 {
+		send(t, a, ss.ID(), fmt.Sprintf("turn %d: %s", i, strings.Repeat("detailed log context ", 180)))
+	}
+	send(t, a, ss.ID(), "keep this recent turn: "+strings.Repeat("recent ", 40))
+	did, err := e.comp.CompactWithResult(t.Context(), a, ss, ref, "background")
+	if err != nil || !did {
+		t.Fatalf("background compaction failed: did=%v err=%v", did, err)
+	}
+	ev, ok := ss.Last(compaction.TypeStart)
+	if !ok {
+		t.Fatal("missing compaction/start")
+	}
+	var start compaction.Start
+	if err := ev.Decode(&start); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(start.Strategy, "shared_prefix") {
+		t.Fatalf("expected shared_prefix strategy for stateless PrefixKeeper, got %q", start.Strategy)
+	}
+}

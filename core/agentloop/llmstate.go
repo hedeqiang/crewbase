@@ -83,6 +83,47 @@ func (s sessionStore) Save(key string, value []byte) error {
 	return s.ss.WriteState(llmStateFile, b)
 }
 
+func (s sessionStore) hasState() bool {
+	if s.ss.Dir() == "" {
+		prefix := s.agent + "\x00" + s.ss.ID() + "\x00"
+		found := false
+		memStates.Range(func(k, _ any) bool {
+			if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
+	}
+	mu := llmStateLocks.forSession(s.ss.ID())
+	mu.Lock()
+	defer mu.Unlock()
+	all := s.read()
+	return len(all[s.agent]) > 0
+}
+
+// trackingStore wraps sessionStore to detect when an adapter persists
+// conversation-bound prefix state (such as OpenAI's prefix base), distinguishing
+// it from adapters like Anthropic that implement PrefixKeeper without writing
+// to req.Store.
+type trackingStore struct {
+	base   sessionStore
+	onSave func()
+}
+
+func (t *trackingStore) Load(key string) ([]byte, bool) { return t.base.Load(key) }
+
+func (t *trackingStore) Save(key string, value []byte) error {
+	if err := t.base.Save(key, value); err != nil {
+		return err
+	}
+	if t.onSave != nil {
+		t.onSave()
+	}
+	return nil
+}
+
 func (s sessionStore) read() map[string]map[string]json.RawMessage {
 	all := map[string]map[string]json.RawMessage{}
 	if b, err := s.ss.ReadState(llmStateFile); err == nil {

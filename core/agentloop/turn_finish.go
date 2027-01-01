@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -140,14 +141,39 @@ func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, join
 
 // turnAnswer finds the text and sequence of the agent's last reply in the turn that just
 // ended: none when the turn wrote no reply (stopped before the model
-// answered, failed on its first step), never an earlier turn's.
+// answered, failed on its first step), never an earlier turn's. When the reply
+// was extended across automatic max_tokens continuations, all continued chunks
+// are stitched in order.
 func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
 	// back from the end: past this turn's own turn/end (just appended;
 	// other agents may have written after it in a channel), up to its start
 	own := false
+	var chunks []string
+	var answerSeq int64
+	expectContinuation := false
 	for e := range ss.Backward() {
 		if e.Agent != agentID {
 			continue
+		}
+		if answerSeq != 0 {
+			switch e.Type {
+			case session.TypeStepStart, session.TypeStepEnd:
+				continue
+			case session.TypeInject:
+				var d session.InjectData
+				if !expectContinuation && e.Decode(&d) == nil && d.Source == "continue" {
+					expectContinuation = true
+					continue
+				}
+			case session.TypeAssistantMessage:
+				var m session.AssistantMessage
+				if expectContinuation && e.Decode(&m) == nil && m.Stop == "max_tokens" {
+					chunks = append(chunks, m.Message.FinalText())
+					expectContinuation = false
+					continue
+				}
+			}
+			break
 		}
 		switch e.Type {
 		case session.TypeTurnEnd:
@@ -165,12 +191,18 @@ func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
 		case session.TypeAssistantMessage:
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				return m.Message.FinalText(), e.Seq
+				answerSeq = e.Seq
+				chunks = append(chunks, m.Message.FinalText())
+				continue
 			}
 			return "", 0
 		}
 	}
-	return "", 0
+	if answerSeq == 0 {
+		return "", 0
+	}
+	slices.Reverse(chunks)
+	return strings.Join(chunks, ""), answerSeq
 }
 
 // keepPartial records the text a reply had streamed when a person stopped
