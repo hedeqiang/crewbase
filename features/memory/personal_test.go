@@ -553,3 +553,46 @@ func TestPersonalWriteFailureClearsOnlyOnSave(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestPersonalMemoryIgnoresLegacyProceduresField(t *testing.T) {
+	e, ad := personalEnv(t, t.TempDir())
+	a, _ := e.agents.Create(agent.Spec{Name: "Ops"})
+	key := a.PersonalAudience("desktop", "owner")
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a valid preference so the on-disk JSON file exists, then inject a
+	// legacy "procedures" array to verify graceful forward compatibility.
+	personalTurn(t, a, ad, agent.Input{Text: "我偏好用简体中文回复。", Session: ss.ID(), Personal: key})
+	matches, err := filepath.Glob(filepath.Join(e.agents.Root(), "personal-memory", "*", "*.json"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected 1 personal memory file, got %v (%v)", matches, err)
+	}
+	raw, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["procedures"] = []map[string]any{{
+		"Project": "p", "Topics": []string{"reconcile"}, "Steps": []string{"inspect", "change", "readback"},
+		"Successes": 3, "Scope": "owner", "Session": ss.ID(),
+	}}
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(matches[0], patched, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := personalTurn(t, a, ad, agent.Input{Text: "帮我核算实收。", Session: ss.ID(), Personal: key})
+	if !strings.Contains(got, "简体中文") {
+		t.Fatalf("expected saved preference to remain readable, got: %s", got)
+	}
+	if strings.Contains(got, "verified approach") {
+		t.Fatalf("legacy procedures must not inject guidance: %s", got)
+	}
+}

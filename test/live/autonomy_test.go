@@ -66,11 +66,6 @@ func TestLiveAutonomy(t *testing.T) {
 					}
 				}
 			}
-			private := kernel.Use[agentloop.PrivateContext](e.h.Root(), agentloop.PrivateContextKey)
-			guidance := private.Recall(agent.Input{Agent: a.ID(), Session: ss.ID(), Personal: a.PersonalAudience("desktop", "owner"), Text: "帮我核算各店实收，生成汇总报表。"})
-			if !strings.Contains(guidance, "verified approach") {
-				t.Error("no private procedure learned from the verified read/write/read-back")
-			}
 			t.Logf("%s status=%s file=%q answer=%q tools=%v reviewTokens=%d check=%+v", m, res.Status, b, res.Text, calls, reviewTokens, res.Verification)
 			if err != nil || strings.TrimSpace(string(b)) != "91" || res.Status != "completed" || res.Verification == nil || !res.Verification.Reviewed || !res.Verification.Passed || reviewTokens == 0 || !strings.Contains(res.Text, "91") {
 				t.Fatalf("failed autonomous task: %+v, %v", res.TurnEnd, err)

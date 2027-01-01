@@ -89,6 +89,9 @@ func TestGoDiagnosticsAndPostEditHook(t *testing.T) {
 	}
 
 	// 3. Explicit `diagnostics` tool call returns structured error
+	if tl, ok := reg.Get("dev", "diagnostics"); !ok || tl.Load != tools.LoadDeferred || tl.Group != "diagnostics" {
+		t.Fatalf("diagnostics tool: %+v, want deferred/diagnostics", tl)
+	}
 	diagArgs, _ := json.Marshal(map[string]any{"path": "main.go"})
 	exeDiag := reg.Run(context.Background(), h.Root(), tools.Call{
 		ID: "d1", Name: "diagnostics", Args: diagArgs, Agent: "dev", Workspace: ws,

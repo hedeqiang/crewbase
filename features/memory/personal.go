@@ -40,10 +40,9 @@ type personalItem struct {
 }
 
 type personalFile struct {
-	Procedures []procedure `json:"procedures,omitempty"`
-	Revision   uint64      `json:"revision"`
-	Paused     bool        `json:"paused"`
-	Assist     bool        `json:"assist"`
+	Revision uint64 `json:"revision"`
+	Paused   bool   `json:"paused"`
+	Assist   bool   `json:"assist"`
 	// Reject late results from inputs queued before a person's intervention.
 	Fence time.Time      `json:"fence"`
 	Items []personalItem `json:"items"`
@@ -117,9 +116,6 @@ func (s *personalService) read(id, key string) (personalFile, error) {
 			scopes[it.Session] = scope
 		}
 		return it.Scope == "" || it.Scope != scope
-	})
-	f.Procedures = slices.DeleteFunc(f.Procedures, func(p procedure) bool {
-		return p.Scope == "" || s.agents.ConversationScope(id, p.Session) != p.Scope || time.Since(p.Updated) > 90*24*time.Hour
 	})
 	return f, nil
 }
@@ -236,9 +232,6 @@ func (s *personalService) finish(e agentloop.TurnEndEvent) {
 	notes := s.suggested[e.Input.ID]
 	delete(s.suggested, e.Input.ID)
 	s.mu.Unlock()
-	if e.Input.Personal != "" {
-		s.learnProcedure(e)
-	}
 	if e.Status != "completed" || e.Input.Personal == "" {
 		return
 	}
@@ -386,9 +379,6 @@ func (s *personalService) Recall(in agent.Input) string {
 		}
 		project := projectKey(a)
 		f.Items = slices.DeleteFunc(f.Items, func(it personalItem) bool { return it.Kind == "project" && it.Project != project })
-	}
-	if a, ok := s.agents.Get(in.Agent); ok && in.Remote == "" && in.Tag == "" && !optOut.MatchString(in.Text) {
-		policy += f.guidance(projectKey(a), in.Text)
 	}
 	selected := selectPersonal(f.Items, in.Text, time.Now())
 	if len(selected) == 0 {

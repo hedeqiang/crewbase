@@ -252,6 +252,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		names := make(map[string]bool, len(all))
 		for _, t := range all {
+			t.Load = tools.LoadDeferred
 			t.Group = GroupName
 			t.Classify = classify
 			t.SessionKinds = []string{"agent", "im"}

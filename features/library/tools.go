@@ -76,6 +76,8 @@ func registerTools(c *kernel.Context, s *Service, agents *agent.Registry) {
 
 	reg.Register(c, &tools.Tool{
 		Name:        "library_search",
+		Load:        tools.LoadDeferred,
+		Group:       "library",
 		Description: "Find previous uploads, generated media and saved work in the team library. Keyword search covers metadata and PDF, Office and text contents. Batch synonyms and translations in queries. Returns matching sections or pages and read offsets. Omit query to list newest.",
 		Params: tools.Schema(map[string]any{
 			"query":   tools.Prop("string", "words to find (any language)"),

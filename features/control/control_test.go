@@ -509,3 +509,20 @@ func TestOwnerPrimarySettingsPatch(t *testing.T) {
 	want.Review, want.Hour = false, 0
 	assertSaved(e.runAsOwner(t, "crew_settings", get))
 }
+
+func TestControlToolsAreDeferred(t *testing.T) {
+	e := newCtrlEnv(t)
+	lead := e.primary.Assistant()
+	for _, name := range []string{
+		"crew_agents", "crew_providers", "crew_channels",
+		"crew_datasources", "crew_settings", "crew_api", "crew_api_routes",
+	} {
+		tl, ok := e.tools.Get(lead.ID(), name)
+		if !ok {
+			t.Fatalf("missing control tool %s", name)
+		}
+		if tl.Load != tools.LoadDeferred || tl.Group != control.GroupName {
+			t.Fatalf("%s: load=%q group=%q, want deferred/%q", name, tl.Load, tl.Group, control.GroupName)
+		}
+	}
+}

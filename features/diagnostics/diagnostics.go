@@ -501,6 +501,8 @@ var Plugin = kernel.Register(kernel.Spec{
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		reg.Register(c, &tools.Tool{
 			Name:     "diagnostics",
+			Load:     tools.LoadDeferred,
+			Group:    "diagnostics",
 			Category: tools.CategoryRead,
 			PathArgs: []string{"path"},
 			Description: "Run fast language diagnostics (compiler, typechecker, or linter) on a file or directory in the workspace and return structured file:line:col errors and warnings. " +

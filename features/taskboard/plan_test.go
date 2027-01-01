@@ -154,6 +154,18 @@ func TestTaskPlanToolAndPromptFragment(t *testing.T) {
 	if !ok {
 		t.Fatal("task_plan tool missing")
 	}
+	if tl.Deferred() {
+		t.Fatal("task_plan should remain core")
+	}
+	if pp, ok := reg.Get(lead.ID(), "plan_propose"); !ok || pp.Deferred() {
+		t.Fatalf("plan_propose should remain core: %+v", pp)
+	}
+	for _, name := range []string{"task_list", "task_add", "task_update"} {
+		dt, ok := reg.Get(lead.ID(), name)
+		if !ok || dt.Load != tools.LoadDeferred || dt.Group != "taskboard" {
+			t.Fatalf("%s: load=%q group=%q, want deferred/taskboard", name, dt.Load, dt.Group)
+		}
+	}
 	args, _ := json.Marshal(map[string]any{
 		"tasks": []map[string]any{
 			{"title": "Step 1", "status": "done"},

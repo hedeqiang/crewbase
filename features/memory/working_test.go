@@ -228,3 +228,44 @@ func TestWorkingMemoryRespectsSharedTokenBudget(t *testing.T) {
 	}
 	t.Fatal("missing working memory")
 }
+
+func TestDynamicMemoryFragmentsAfterStaticAndDeferredProgressTools(t *testing.T) {
+	e, w, pa := workingEnv(t)
+	a, _ := e.agents.Create(agent.Spec{Name: "OrderCheck"})
+	if err := os.WriteFile(filepath.Join(a.Home(), "MEMORY.md"), []byte("# Memory\n- prefers concise output\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteTask(a, "rollout", "# Rollout checklist", false); err != nil {
+		t.Fatal(err)
+	}
+	pa.Register(e.h.Root(), prompt.Static("task-guidance", 35, "static task guidance"))
+	pa.Register(e.h.Root(), prompt.Static("context-compaction", 90, "static compaction guidance"))
+
+	secs := pa.Sections(a.ID())
+	indexOf := func(name string) int {
+		for i, s := range secs {
+			if s.Name == name {
+				return i
+			}
+		}
+		return -1
+	}
+	idIdx := indexOf("agent-identity")
+	tgIdx := indexOf("task-guidance")
+	ccIdx := indexOf("context-compaction")
+	amIdx := indexOf("agent-memory")
+	wmIdx := indexOf("working-memory")
+	if idIdx < 0 || tgIdx < 0 || ccIdx < 0 || amIdx < 0 || wmIdx < 0 {
+		t.Fatalf("missing expected sections: %+v", secs)
+	}
+	if !(idIdx < tgIdx && tgIdx < ccIdx && ccIdx < amIdx && amIdx < wmIdx) {
+		t.Fatalf("expected static prefix before dynamic memory: id=%d tg=%d cc=%d am=%d wm=%d", idIdx, tgIdx, ccIdx, amIdx, wmIdx)
+	}
+
+	for _, name := range []string{"task_progress", "task_progress_read"} {
+		tl, ok := e.tools.Get(a.ID(), name)
+		if !ok || tl.Load != tools.LoadDeferred || tl.Group != "progress" {
+			t.Fatalf("%s: load=%q group=%q, want deferred/progress", name, tl.Load, tl.Group)
+		}
+	}
+}

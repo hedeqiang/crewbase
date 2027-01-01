@@ -34,6 +34,8 @@ func (s *Store) registerTools(reg *tools.Registry) {
 	})
 	reg.Register(s.c, &tools.Tool{
 		Name:                "memory_search",
+		Load:                tools.LoadDeferred,
+		Group:               "memory",
 		ExcludeSessionKinds: []string{"im"},
 		Description:         "Search your long-term memory (MEMORY.md entries).",
 		Category:            tools.CategoryRead,

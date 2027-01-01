@@ -14,8 +14,10 @@ package anthropic
 //
 // Cache breakpoints (at most 4; prefix order tools → system → messages):
 // the last non-deferred tool (deferred tools cannot carry cache_control
-// and are not part of the cached prefix anyway), the system prompt, and
-// the last block of the last message so a tool loop reuses its history.
+// and are not part of the cached prefix anyway), up to two system blocks
+// (the stable prefix and trailing volatile block when SystemParts are
+// provided), and the last block of the last message so a tool loop reuses
+// its history.
 
 import (
 	"encoding/json"
@@ -68,6 +70,91 @@ func toolSearchEntry() sdk.ToolUnionParam {
 	return sdk.ToolUnionParam{OfToolSearchToolBm25_20251119: &sdk.ToolSearchToolBm25_20251119Param{
 		Type: sdk.ToolSearchToolBm25_20251119TypeToolSearchToolBm25_20251119,
 	}}
+}
+
+// isVolatileSystemPart reports whether a named system part changes across
+// turns or steps (memory files or per-request middleware additions). Static
+// parts before the first volatile part form a stable cached prefix.
+func isVolatileSystemPart(name string) bool {
+	switch name {
+	case "agent-memory", "team-memory", "working-memory", "additions":
+		return true
+	}
+	return false
+}
+
+// buildSystemBlocks converts req's system prompt into Anthropic system text
+// blocks. When req.SystemParts is populated, non-empty parts are split at the
+// first volatile part into a stable prefix block and a trailing volatile block
+// (preserving "\n\n" separators). When req.SystemParts is empty, req.System is
+// sent as a single block for backward compatibility.
+//
+// stableIdx is the index of the stable prefix block, or -1 if no distinct
+// stable prefix precedes volatile content.
+func buildSystemBlocks(req llm.Request) (blocks []sdk.TextBlockParam, stableIdx int) {
+	stableIdx = -1
+	if len(req.SystemParts) > 0 {
+		var prefix, tail []string
+		inTail := false
+		for _, part := range req.SystemParts {
+			if strings.TrimSpace(part.Text) == "" {
+				continue
+			}
+			if !inTail && isVolatileSystemPart(part.Name) {
+				inTail = true
+			}
+			if inTail {
+				tail = append(tail, part.Text)
+			} else {
+				prefix = append(prefix, part.Text)
+			}
+		}
+		switch {
+		case len(prefix) > 0 && len(tail) > 0:
+			return []sdk.TextBlockParam{
+				{Text: strings.Join(prefix, "\n\n")},
+				{Text: strings.Join(tail, "\n\n")},
+			}, 0
+		case len(prefix) > 0:
+			return []sdk.TextBlockParam{{Text: strings.Join(prefix, "\n\n")}}, 0
+		case len(tail) > 0:
+			return []sdk.TextBlockParam{{Text: strings.Join(tail, "\n\n")}}, -1
+		}
+	}
+	if req.System != "" {
+		return []sdk.TextBlockParam{{Text: req.System}}, -1
+	}
+	return nil, -1
+}
+
+// placeSystemBreakpoints marks at most budget system blocks with cache_control
+// (never exceeding 2 system breakpoints): the stable prefix block and the
+// trailing block when both exist and budget permits. Returns how many
+// breakpoints were placed.
+func placeSystemBreakpoints(blocks []sdk.TextBlockParam, stableIdx, budget int) int {
+	if len(blocks) == 0 || budget <= 0 {
+		return 0
+	}
+	if len(blocks) == 1 {
+		blocks[0].CacheControl = sdk.NewCacheControlEphemeralParam()
+		return 1
+	}
+	if budget == 1 {
+		idx := len(blocks) - 1
+		if stableIdx >= 0 && stableIdx < len(blocks) {
+			idx = stableIdx
+		}
+		blocks[idx].CacheControl = sdk.NewCacheControlEphemeralParam()
+		return 1
+	}
+	placed := 0
+	if stableIdx >= 0 && stableIdx < len(blocks)-1 {
+		blocks[stableIdx].CacheControl = sdk.NewCacheControlEphemeralParam()
+		placed++
+	}
+	blocks[len(blocks)-1].CacheControl = sdk.NewCacheControlEphemeralParam()
+	placed++
+	return placed
 }
 
 // placeToolBreakpoint puts cache_control on the last non-deferred custom

@@ -196,3 +196,110 @@ func TestToolSearchBlocksRoundTrip(t *testing.T) {
 		t.Fatal("foreign provider block replayed")
 	}
 }
+
+func TestSystemPartsMultiBlockBreakpoints(t *testing.T) {
+	a := New(nil, ProviderConfig{})
+	obj := map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}}
+	baseTools := []llm.ToolSchema{
+		{Name: "bash", Parameters: obj},
+		{Name: "notion__search", Parameters: obj, Deferred: true},
+	}
+	msgs := []llm.Message{llm.TextMessage(llm.RoleUser, "hello")}
+
+	// Stable static parts followed by volatile memory/additions split into
+	// two system blocks, each carrying cache_control; total = 4 (≤ MaxCacheBreakpoints).
+	req := llm.Request{
+		Model:  "claude-opus-5-6",
+		System: "Base\n\nIdentity\n\nTaskGuidance\n\nMemory\n\nWorking\n\nAdditions",
+		SystemParts: []llm.SystemPart{
+			{Name: "base", Text: "Base"},
+			{Name: "agent-identity", Text: "Identity"},
+			{Name: "task-guidance", Text: "TaskGuidance"},
+			{Name: "agent-memory", Text: "Memory"},
+			{Name: "working-memory", Text: "Working"},
+			{Name: "additions", Text: "Additions"},
+		},
+		Tools:    baseTools,
+		Messages: msgs,
+	}
+	m := bodyOf(t, a, req)
+	sys := m["system"].([]any)
+	if len(sys) != 2 {
+		t.Fatalf("expected 2 system blocks, got %d: %v", len(sys), sys)
+	}
+	b0, b1 := sys[0].(map[string]any), sys[1].(map[string]any)
+	if b0["text"] != "Base\n\nIdentity\n\nTaskGuidance" || b0["cache_control"] == nil {
+		t.Fatalf("stable prefix block = %v", b0)
+	}
+	if b1["text"] != "Memory\n\nWorking\n\nAdditions" || b1["cache_control"] == nil {
+		t.Fatalf("volatile tail block = %v", b1)
+	}
+	if n := countCache(m); n != MaxCacheBreakpoints {
+		t.Fatalf("expected %d breakpoints (1 tool + 2 system + 1 msg), got %d", MaxCacheBreakpoints, n)
+	}
+
+	// Only static parts: single cached system block, total = 3 ≤ 4.
+	staticOnly := req
+	staticOnly.System = "Base\n\nIdentity"
+	staticOnly.SystemParts = []llm.SystemPart{
+		{Name: "base", Text: "Base"},
+		{Name: "empty", Text: "   "},
+		{Name: "agent-identity", Text: "Identity"},
+	}
+	m = bodyOf(t, a, staticOnly)
+	sys = m["system"].([]any)
+	if len(sys) != 1 || sys[0].(map[string]any)["text"] != "Base\n\nIdentity" || sys[0].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("static-only system = %v", sys)
+	}
+	if n := countCache(m); n != 3 {
+		t.Fatalf("static-only breakpoints = %d, want 3", n)
+	}
+
+	// Empty SystemParts falls back to single req.System block (backward compatible).
+	legacy := req
+	legacy.SystemParts = nil
+	legacy.System = "legacy system prompt"
+	m = bodyOf(t, a, legacy)
+	sys = m["system"].([]any)
+	if len(sys) != 1 || sys[0].(map[string]any)["text"] != "legacy system prompt" || sys[0].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("legacy system = %v", sys)
+	}
+	if n := countCache(m); n != 3 {
+		t.Fatalf("legacy breakpoints = %d, want 3", n)
+	}
+
+	// All-volatile SystemParts produces one block with one breakpoint.
+	volatileOnly := req
+	volatileOnly.SystemParts = []llm.SystemPart{
+		{Name: "agent-memory", Text: "Memory"},
+		{Name: "additions", Text: "Additions"},
+	}
+	m = bodyOf(t, a, volatileOnly)
+	sys = m["system"].([]any)
+	if len(sys) != 1 || sys[0].(map[string]any)["text"] != "Memory\n\nAdditions" || sys[0].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("volatile-only system = %v", sys)
+	}
+	if n := countCache(m); n > MaxCacheBreakpoints {
+		t.Fatalf("volatile-only breakpoints = %d > %d", n, MaxCacheBreakpoints)
+	}
+
+	// PromptCache disabled: blocks preserved, zero cache_control markers.
+	off := false
+	m = bodyOf(t, New(nil, ProviderConfig{PromptCache: &off}), req)
+	if sys := m["system"].([]any); len(sys) != 2 {
+		t.Fatalf("expected 2 blocks with cache off, got %v", sys)
+	}
+	if n := countCache(m); n != 0 {
+		t.Fatalf("expected 0 breakpoints with cache off, got %d", n)
+	}
+
+	// Tight budget (e.g. if tools+messages already used 3 breakpoints): only 1
+	// system breakpoint is placed on the stable prefix so total never exceeds 4.
+	blocks, stableIdx := buildSystemBlocks(req)
+	if placed := placeSystemBreakpoints(blocks, stableIdx, 1); placed != 1 {
+		t.Fatalf("placed = %d, want 1", placed)
+	}
+	if blocks[0].CacheControl.Type == "" || blocks[1].CacheControl.Type != "" {
+		t.Fatalf("expected only stable prefix block marked under budget=1: %+v", blocks)
+	}
+}
