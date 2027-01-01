@@ -44,6 +44,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			if h, err = NewHost(id, cfg.URL, g, c.Log()); err != nil {
 				return err
 			}
+			g.AllowWSOrigin(c, cfg.URL)
 			// public webhooks for endpoints that opted in (features/webhooks)
 			h.SetHooks(func() []string {
 				ts, _ := HookTokens.Run(c, context.Background(), struct{}{})

@@ -19,6 +19,8 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/browser"
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -419,5 +421,184 @@ func TestBrowserTools2BatchScreenshotVaultFillAndStream(t *testing.T) {
 	mb.mu.Unlock()
 	if len(gotIn) == 0 || gotIn[0].X != 42 {
 		t.Fatalf("ws input not forwarded: %+v", gotIn)
+	}
+}
+
+func TestBrowserStreamOriginAndWriteAuth(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+		0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+		0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+		0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	mb := &mockVisualBrowser{
+		ctl: browser.NewControl(h),
+		page: &mockVisualPage{
+			url:   "https://app.example.com",
+			title: "App",
+			png:   pngBytes,
+		},
+	}
+
+	root := t.TempDir()
+	for _, l := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": filepath.Join(root, "sessions")}},
+		{prompt.Plugin, nil},
+		{llm.Plugin, nil},
+		{tools.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root}},
+		{gateway.Plugin, map[string]any{"addr": "127.0.0.1:0", "token": "owner-tok"}},
+	} {
+		if _, err := h.Load(l.s, kernel.LoadOptions{Config: l.cfg}); err != nil {
+			t.Fatalf("load %s: %v", l.s.Name, err)
+		}
+	}
+	if _, err := h.Load(kernel.Spec{
+		Name: "mock-browser",
+		Apply: func(c *kernel.Context) error {
+			return c.Provide(browser.ServiceKey, browser.Browser(mb))
+		},
+	}, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(APIPlugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	ag, err := agents.Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := kernel.Use[*gateway.Gateway](h.Root(), gateway.ServiceKey)
+
+	// Register a paired desktop token representing a read-only team viewer
+	// (GET allowed by guard, POST denied by guard — simulating CanAct == false).
+	gw.AddVerifier(h.Root(), func(tok string) (string, string, bool) {
+		if tok == "readonly-desktop-tok" {
+			return "desktop", "dev-readonly", true
+		}
+		return "", "", false
+	})
+	gw.SetGuard(func(r *gateway.Request, route string) error {
+		if r.DeviceID == "dev-readonly" && r.HTTP.Method != http.MethodGet {
+			return &gateway.Error{Status: 403, Code: "forbidden", Message: "read-only observer"}
+		}
+		return nil
+	})
+
+	wsCtx, wsCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer wsCancel()
+
+	// 1. Third-party malicious Origin must be rejected with 403.
+	evilURL := "ws://" + gw.Addr() + "/ws/browser-stream?agent=" + ag.ID() + "&token=owner-tok"
+	if c, resp, err := websocket.Dial(wsCtx, evilURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}},
+	}); err == nil {
+		c.CloseNow()
+		t.Fatal("malicious third-party origin was accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("malicious origin: resp=%v err=%v, want 403", resp, err)
+	}
+
+	readUntilType := func(conn *websocket.Conn, wantType string) map[string]any {
+		t.Helper()
+		for {
+			_, raw, err := conn.Read(wsCtx)
+			if err != nil {
+				t.Fatalf("read waiting for %q: %v", wantType, err)
+			}
+			var m map[string]any
+			if json.Unmarshal(raw, &m) == nil && m["type"] == wantType {
+				return m
+			}
+		}
+	}
+
+	// 2. Read-only observer can watch frames while agent is idle, but any
+	// input command (click/key/navigate) MUST be rejected before calling h.b.Input.
+	roURL := "ws://" + gw.Addr() + "/ws/browser-stream?agent=" + ag.ID() + "&token=readonly-desktop-tok"
+	roConn, _, err := websocket.Dial(wsCtx, roURL, nil)
+	if err != nil {
+		t.Fatalf("readonly ws dial: %v", err)
+	}
+	defer roConn.Close(websocket.StatusNormalClosure, "")
+	_ = readUntilType(roConn, "frame")
+
+	for _, payload := range []string{
+		`{"type":"click","x":10,"y":20}`,
+		`{"type":"key","text":"Enter"}`,
+		`{"type":"navigate","url":"https://evil.example"}`,
+	} {
+		if err := roConn.Write(wsCtx, websocket.MessageText, []byte(payload)); err != nil {
+			t.Fatalf("write %s: %v", payload, err)
+		}
+		errMsg := readUntilType(roConn, "error")
+		if errMsg["code"] != "forbidden" {
+			t.Fatalf("readonly input %s: got error=%v, want forbidden", payload, errMsg)
+		}
+	}
+	mb.mu.Lock()
+	if len(mb.input) != 0 {
+		t.Fatalf("readonly observer triggered browser input: %+v", mb.input)
+	}
+	mb.mu.Unlock()
+	roConn.Close(websocket.StatusNormalClosure, "")
+
+	// 3. Even an authorized writer who has NOT taken over cannot inject input.
+	ownerURL := "ws://" + gw.Addr() + "/ws/browser-stream?agent=" + ag.ID() + "&token=owner-tok"
+	ownerConn, _, err := websocket.Dial(wsCtx, ownerURL, nil)
+	if err != nil {
+		t.Fatalf("owner ws dial: %v", err)
+	}
+	defer ownerConn.Close(websocket.StatusNormalClosure, "")
+	_ = readUntilType(ownerConn, "frame")
+	if err := ownerConn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"click","x":5,"y":5}`)); err != nil {
+		t.Fatal(err)
+	}
+	errMsg := readUntilType(ownerConn, "error")
+	if errMsg["code"] != "conflict" {
+		t.Fatalf("input without takeover: got %v, want conflict", errMsg)
+	}
+	mb.mu.Lock()
+	if len(mb.input) != 0 {
+		t.Fatalf("input without takeover reached browser: %+v", mb.input)
+	}
+	mb.mu.Unlock()
+
+	// 4. After taking over, owner's input succeeds.
+	tr, _ := http.NewRequest("POST", "http://"+gw.Addr()+"/api/agents/"+ag.ID()+"/browser/takeover", nil)
+	tr.Header.Set("Authorization", "Bearer owner-tok")
+	resp, err := http.DefaultClient.Do(tr)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("takeover failed: %v %v", err, resp)
+	}
+	resp.Body.Close()
+
+	if err := ownerConn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"click","x":77,"y":88}`)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mb.mu.Lock()
+		n := len(mb.input)
+		mb.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	if len(mb.input) != 1 || mb.input[0].X != 77 {
+		t.Fatalf("expected controller click input, got %+v", mb.input)
 	}
 }

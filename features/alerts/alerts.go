@@ -7,6 +7,7 @@ package alerts
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
@@ -15,6 +16,12 @@ import (
 	"github.com/hedeqiang/crewbase/features/channel"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
+)
+
+const (
+	notifyWorkers     = 4
+	notifyQueueSize   = 64
+	notifySendTimeout = 15 * time.Second
 )
 
 // Plugin wires events to the notify service.
@@ -31,8 +38,30 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return id
 		}
+		queue := make(chan notify.Notification, notifyQueueSize)
+		for range notifyWorkers {
+			c.Go(func(ctx context.Context) {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case x := <-queue:
+						sctx, cancel := context.WithTimeout(ctx, notifySendTimeout)
+						n.Send(sctx, x)
+						cancel()
+					}
+				}
+			})
+		}
 		send := func(x notify.Notification) {
-			go n.Send(context.Background(), x)
+			if c.Disposed() {
+				return
+			}
+			select {
+			case queue <- x:
+			default:
+				c.Log().Warn("alerts: notification queue full; dropping", "kind", x.Kind, "agent", x.Agent)
+			}
 		}
 		// Waiting on a person shows amber everywhere (docs/03 §7).
 		approval.Decided.Listen(c, func(d approval.DecidedData) {

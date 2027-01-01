@@ -134,7 +134,7 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 	restart := !observe && r.URL.Query().Get("restart") == "1"
 	resume := observe || r.URL.Query().Get("resume") == "1"
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: s.command == nil})
+	conn, err := gateway.AcceptWS(w, r, auth.WSOrigins()...)
 	if err != nil {
 		return
 	}

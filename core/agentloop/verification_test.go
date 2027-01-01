@@ -256,3 +256,52 @@ func TestCheckBoundToWorkspaceRevision(t *testing.T) {
 		t.Fatal("recorded edit missed", v)
 	}
 }
+
+func TestTaskBoardWritesDoNotInvalidatePassingTests(t *testing.T) {
+	root := t.TempDir()
+	in := agent.Input{AcceptanceCriteria: []string{"test:go test ./..."}}
+	c := tools.Call{Name: "bash", Args: json.RawMessage(`{"command":"go test ./..."}`), Workspace: root}
+	bindTestVersion(&c, in)
+
+	var events []session.Event
+	add := func(typ string, d any) {
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, session.Event{Seq: int64(len(events) + 1), Type: typ, Data: b})
+	}
+
+	// Passing workspace test.
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "t1", Name: c.Name, Args: c.Args}})
+	add(session.TypeToolResult, session.ToolResultData{
+		ToolResult:  llm.ToolResult{CallID: "t1", Name: c.Name},
+		Category:    tools.CategoryExec,
+		TestVersion: c.TestVersion(),
+	})
+
+	// Follow-up task_add and task_update (both CategoryWrite) must NOT mark tests stale.
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "t2", Name: "task_add", Args: json.RawMessage(`{"title":"verify"}`)}})
+	add(session.TypeToolResult, session.ToolResultData{
+		ToolResult: llm.ToolResult{CallID: "t2", Name: "task_add"},
+		Category:   tools.CategoryWrite,
+	})
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "t3", Name: "task_update", Args: json.RawMessage(`{"id":"1","status":"done"}`)}})
+	add(session.TypeToolResult, session.ToolResultData{
+		ToolResult: llm.ToolResult{CallID: "t3", Name: "task_update"},
+		Category:   tools.CategoryWrite,
+	})
+	if v := checkEvidence(in, "", events, root, nil); !v.Passed || len(v.Stale) != 0 {
+		t.Fatalf("task_add/task_update invalidated passing test: %+v", v)
+	}
+
+	// Non-exempt CategoryWrite tool still invalidates passing test evidence.
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "t4", Name: "custom_write", Args: json.RawMessage(`{}`)}})
+	add(session.TypeToolResult, session.ToolResultData{
+		ToolResult: llm.ToolResult{CallID: "t4", Name: "custom_write"},
+		Category:   tools.CategoryWrite,
+	})
+	if v := checkEvidence(in, "", events, root, nil); v.Passed || len(v.Stale) != 1 {
+		t.Fatalf("non-exempt CategoryWrite tool failed to invalidate test: %+v", v)
+	}
+}

@@ -211,8 +211,16 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				s.Resume(in.Agent)
 				return s.State(), nil
 			}})
-		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/computer/state", Devices: mobile,
-			Handle: func(context.Context, *gateway.Request) (any, error) { return s.State(), nil }})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/computer/state",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if r.Device != "desktop" {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"}
+				}
+				if adm, ok := kernel.Lookup[interface{ Admin(string) bool }](c, "access"); ok && !adm.Admin(r.DeviceID) {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "admin access required"}
+				}
+				return s.State(), nil
+			}})
 
 		Changed.Listen(c, func(st State) { g.Hub().PublishDesktop("computer.state", st) })
 		return nil

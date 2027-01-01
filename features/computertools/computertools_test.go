@@ -982,3 +982,74 @@ func TestTwoSendsMustBeReviewedSeparately(t *testing.T) {
 		t.Fatal(e.fake.actions())
 	}
 }
+
+type fakeAdminAccess struct {
+	admins map[string]bool
+}
+
+func (f fakeAdminAccess) Admin(deviceID string) bool {
+	if deviceID == "" {
+		return true
+	}
+	return f.admins[deviceID]
+}
+
+func TestComputerStatePermissions(t *testing.T) {
+	e := setup(t)
+	addr := make(chan string, 1)
+	gateway.Listening.Listen(e.h.Root(), func(a string) { addr <- a })
+	const ownerTok = "computer-state-owner-token-1234567890"
+	if _, err := e.h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": ownerTok}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.Load(computertools.APIPlugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	gw := kernel.Use[*gateway.Gateway](e.h.Root(), gateway.ServiceKey)
+	if err := e.h.Root().Provide("access", fakeAdminAccess{admins: map[string]bool{"dev-admin": true}}); err != nil {
+		t.Fatal(err)
+	}
+	gw.AddVerifier(e.h.Root(), func(tok string) (string, string, bool) {
+		switch tok {
+		case "admin-desktop-tok":
+			return "desktop", "dev-admin", true
+		case "member-desktop-tok":
+			return "desktop", "dev-member", true
+		case "owner-mobile-tok":
+			return "mobile", "dev-admin", true
+		case "viewer-tok":
+			return "viewer", "dev-viewer", true
+		default:
+			return "", "", false
+		}
+	})
+
+	base := "http://" + <-addr
+	getState := func(tok string) int {
+		t.Helper()
+		req, _ := http.NewRequest("GET", base+"/api/computer/state", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for _, tc := range []struct {
+		name string
+		tok  string
+		want int
+	}{
+		{"local desktop owner", ownerTok, http.StatusOK},
+		{"paired desktop admin", "admin-desktop-tok", http.StatusOK},
+		{"paired desktop non-admin member", "member-desktop-tok", http.StatusForbidden},
+		{"mobile device", "owner-mobile-tok", http.StatusForbidden},
+		{"viewer device", "viewer-tok", http.StatusForbidden},
+	} {
+		if got := getState(tc.tok); got != tc.want {
+			t.Errorf("%s: GET /api/computer/state = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

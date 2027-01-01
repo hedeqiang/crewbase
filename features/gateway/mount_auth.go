@@ -72,6 +72,14 @@ func (m *Mounted) Hold(ctx context.Context) context.Context {
 	return m.hold(ctx, 3*time.Second)
 }
 
+// WSOrigins returns the extra WebSocket origins registered on m's gateway.
+func (m *Mounted) WSOrigins() []string {
+	if m == nil || m.g == nil {
+		return nil
+	}
+	return m.g.WSOrigins()
+}
+
 // A demotion or change in access has no event of its own.
 func (m *Mounted) hold(ctx context.Context, recheck time.Duration) context.Context {
 	ctx, cancel := context.WithCancel(ctx)

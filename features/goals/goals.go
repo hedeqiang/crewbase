@@ -337,9 +337,10 @@ var (
 
 // Service is the `goals` service.
 type Service struct {
-	c      *kernel.Context
-	agents *agent.Registry
-	cfg    Config
+	c        *kernel.Context
+	agents   *agent.Registry
+	cfg      Config
+	notifyCh chan notify.Notification
 
 	mu       sync.Mutex
 	now      func() time.Time  // clock override for tests; nil uses time.Now
@@ -412,16 +413,32 @@ func (s *Service) emitChanged(sid, agentID, status string) {
 	}
 }
 
-func (s *Service) notifyComplete(sid string, g *Goal, summary string) {
-	n := s.notifier()
-	if n == nil {
+const (
+	goalNotifyWorkers     = 2
+	goalNotifyQueueSize   = 64
+	goalNotifySendTimeout = 15 * time.Second
+)
+
+func (s *Service) enqueueNotify(x notify.Notification) {
+	if s.notifier() == nil {
 		return
 	}
+	if s.c == nil || s.c.Disposed() || s.notifyCh == nil {
+		return
+	}
+	select {
+	case s.notifyCh <- x:
+	default:
+		s.c.Log().Warn("goals: notification queue full; dropping", "kind", x.Kind, "agent", x.Agent, "session", x.Session)
+	}
+}
+
+func (s *Service) notifyComplete(sid string, g *Goal, summary string) {
 	body := strings.TrimSpace(summary)
 	if body == "" {
 		body = g.Objective
 	}
-	go n.Send(context.Background(), notify.Notification{
+	s.enqueueNotify(notify.Notification{
 		Kind:    notify.KindTaskDone,
 		Title:   "Goal complete",
 		Body:    body,
@@ -431,17 +448,13 @@ func (s *Service) notifyComplete(sid string, g *Goal, summary string) {
 }
 
 func (s *Service) notifyBlocked(sid string, g *Goal, code, detail string) {
-	n := s.notifier()
-	if n == nil {
-		return
-	}
 	body := detail
 	if code != "" && detail != "" {
 		body = fmt.Sprintf("[%s] %s", code, detail)
 	} else if body == "" {
 		body = code
 	}
-	go n.Send(context.Background(), notify.Notification{
+	s.enqueueNotify(notify.Notification{
 		Kind:    notify.KindNeedsYou,
 		Title:   "Goal blocked",
 		Body:    body,
@@ -1270,11 +1283,28 @@ var Plugin = kernel.Register(kernel.Spec{
 			c:        c,
 			agents:   kernel.Use[*agent.Registry](c, agent.ServiceKey),
 			cfg:      cfg,
+			notifyCh: make(chan notify.Notification, goalNotifyQueueSize),
 			auth:     map[string]bool{},
 			turns:    map[string]string{},
 			lastText: map[string]string{},
 			calls:    map[string]string{},
 			pending:  map[string]completion{},
+		}
+		for range goalNotifyWorkers {
+			c.Go(func(ctx context.Context) {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case x := <-s.notifyCh:
+						if n := s.notifier(); n != nil {
+							sctx, cancel := context.WithTimeout(ctx, goalNotifySendTimeout)
+							n.Send(sctx, x)
+							cancel()
+						}
+					}
+				}
+			})
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		for _, t := range s.tools() {

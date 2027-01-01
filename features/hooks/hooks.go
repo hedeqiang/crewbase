@@ -45,6 +45,10 @@ const (
 	blockExitCode     = 2
 )
 
+// stopShutdownGrace bounds how long an already-running Stop hook may finish
+// after the plugin context is cancelled before its process is terminated.
+var stopShutdownGrace = 2 * time.Second
+
 // Changed is emitted whenever hooks are created, updated, deleted, or executed.
 var Changed = kernel.NewEmit[struct{}]("hooks/changed")
 
@@ -581,12 +585,22 @@ func (s *Service) runStop(ev agentloop.TurnEndEvent) {
 			}
 		}
 	}
-	go func() {
-		baseCtx := context.Background()
-		if s.c != nil && s.c.Context() != nil {
-			baseCtx = context.WithoutCancel(s.c.Context())
+	run := func(lifeCtx context.Context) {
+		if lifeCtx.Err() != nil {
+			return
 		}
+		hookCtx, cancelHook := context.WithCancel(context.WithoutCancel(lifeCtx))
+		defer cancelHook()
+		stopWatch := context.AfterFunc(lifeCtx, func() {
+			t := time.AfterFunc(stopShutdownGrace, cancelHook)
+			context.AfterFunc(hookCtx, func() { t.Stop() })
+		})
+		defer stopWatch()
+
 		for _, h := range list {
+			if lifeCtx.Err() != nil {
+				return
+			}
 			p := hookPayload{
 				Event:       EventStop,
 				HookID:      h.ID,
@@ -598,10 +612,18 @@ func (s *Service) runStop(ev agentloop.TurnEndEvent) {
 				Steps:       ev.Steps,
 				TextPreview: trimRunes(ev.Text, 1000),
 			}
-			res := s.execHook(baseCtx, h, p, workdir, 0)
+			res := s.execHook(hookCtx, h, p, workdir, 0)
+			if lifeCtx.Err() != nil {
+				return
+			}
 			s.recordRun(h.ID, "", res)
 		}
-	}()
+	}
+	if s.c != nil {
+		s.c.Go(run)
+		return
+	}
+	run(context.Background())
 }
 
 func (s *Service) execHook(ctx context.Context, h Hook, p hookPayload, workdir string, capTimeout time.Duration) RunResult {
@@ -621,6 +643,7 @@ func (s *Service) execHook(ctx context.Context, h Hook, p hookPayload, workdir s
 	} else {
 		cmd = exec.CommandContext(runCtx, "sh", "-c", h.Command)
 	}
+	cmd.WaitDelay = 500 * time.Millisecond
 	if workdir != "" {
 		if st, err := os.Stat(workdir); err == nil && st.IsDir() {
 			cmd.Dir = workdir
