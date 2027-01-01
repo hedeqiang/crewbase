@@ -7,6 +7,7 @@ package redact
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"reflect"
 	"regexp"
@@ -215,7 +216,8 @@ func newStreamRedactor() *streamRedactor {
 }
 
 func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet) (*llm.Chunk, llm.Chunk) {
-	if ctx == nil || !reflect.TypeOf(ctx).Comparable() {
+	key := llm.StreamContextKey(ctx)
+	if key == nil || !reflect.TypeOf(key).Comparable() {
 		ch.Text = secrets.redact(ch.Text)
 		return nil, ch
 	}
@@ -234,21 +236,21 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 	}
 	if ch.Type != "text" && ch.Type != "thinking" {
 		var flushed *llm.Chunk
-		if st, ok := sr.streams[ctx]; ok {
+		if st, ok := sr.streams[key]; ok {
 			if st.pending != "" && !st.inPEM {
 				if txt := secrets.redact(st.pending); txt != "" {
 					flushed = &llm.Chunk{Type: st.lastType, Text: txt}
 				}
 			}
-			delete(sr.streams, ctx)
+			delete(sr.streams, key)
 		}
 		ch.Text = secrets.redact(ch.Text)
 		return flushed, ch
 	}
-	st, ok := sr.streams[ctx]
+	st, ok := sr.streams[key]
 	if !ok {
 		st = &streamState{}
-		sr.streams[ctx] = st
+		sr.streams[key] = st
 	}
 	st.updated = now
 	var flushed *llm.Chunk
@@ -552,6 +554,10 @@ func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 	if err := dec.Decode(&v); err != nil {
 		return json.RawMessage(secrets.redact(string(raw)))
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return json.RawMessage(secrets.redact(string(raw)))
+	}
 	changed := false
 	var walk func(any) any
 	walk = func(x any) any {
@@ -631,9 +637,19 @@ var Plugin = kernel.Register(kernel.Spec{
 			s := secrets()
 			flushed, ch := sr.process(ctx, ch, s)
 			if flushed != nil && flushed.Text != "" {
-				fOut, err := next(ctx, *flushed)
-				if err != nil {
-					return fOut, err
+				flushFn, hasFlush := llm.StreamFlush(ctx)
+				if !hasFlush || flushFn != nil {
+					fIn := flushed.Text
+					fOut, err := next(ctx, *flushed)
+					if err != nil {
+						return fOut, err
+					}
+					if fOut.Text != fIn {
+						fOut.Text = s.redact(fOut.Text)
+					}
+					if flushFn != nil && fOut.Text != "" {
+						flushFn(fOut)
+					}
 				}
 			}
 			in := ch.Text

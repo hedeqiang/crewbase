@@ -217,7 +217,12 @@ func bridgeEvents(c *kernel.Context, hub *gateway.Hub, agents *agent.Registry) {
 	scopes := map[string]agentScope{}
 	recordScope := func(a *agent.Agent) {
 		sp := a.Spec()
-		for cur := sp; cur.Ephemeral && cur.Parent != ""; {
+		visited := map[string]bool{a.ID(): true}
+		for cur := sp; cur.Ephemeral && cur.Parent != "" && len(visited) <= 16; {
+			if visited[cur.Parent] {
+				break
+			}
+			visited[cur.Parent] = true
 			p, ok := agents.Get(cur.Parent)
 			if !ok {
 				if prev, known := scopes[cur.Parent]; known {

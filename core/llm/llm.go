@@ -551,6 +551,52 @@ var (
 	StreamChunk = kernel.NewWaterfall[Chunk, Chunk]("llm/stream")
 )
 
+type streamFlushKey struct{}
+
+type streamFlushBinding struct {
+	base context.Context
+	fn   StreamFlushFunc
+}
+
+// StreamFlushFunc receives flushed chunks emitted by streaming middleware
+// (for example, buffered tail text released on type switches or stream end)
+// after downstream middlewares and outer post-processing complete.
+type StreamFlushFunc func(Chunk)
+
+// WithStreamFlush attaches a callback for flushed chunks emitted during
+// StreamChunk execution. Re-wrapping a context preserves its base stream key
+// (StreamContextKey). Passing a nil fn explicitly disables flush emission
+// (useful when tearing down a failed attempt).
+func WithStreamFlush(ctx context.Context, fn StreamFlushFunc) context.Context {
+	base := StreamContextKey(ctx)
+	return context.WithValue(ctx, streamFlushKey{}, &streamFlushBinding{base: base, fn: fn})
+}
+
+// StreamFlush returns the flush callback attached to ctx and whether
+// WithStreamFlush was explicitly configured on ctx.
+func StreamFlush(ctx context.Context) (StreamFlushFunc, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	if b, ok := ctx.Value(streamFlushKey{}).(*streamFlushBinding); ok && b != nil {
+		return b.fn, true
+	}
+	return nil, false
+}
+
+// StreamContextKey returns the underlying context key for per-stream state,
+// unwrapping WithStreamFlush so callers can swap flush callbacks (for example,
+// a nil sink on error cleanup) while targeting the same stream state entry.
+func StreamContextKey(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	if b, ok := ctx.Value(streamFlushKey{}).(*streamFlushBinding); ok && b != nil && b.base != nil {
+		return b.base
+	}
+	return ctx
+}
+
 // Plugin provides the `llm` registry service.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/llm",

@@ -459,3 +459,214 @@ func TestStreamFlushesPendingOnEndAndTypeSwitch(t *testing.T) {
 		t.Fatalf("text tail truncated on done: got %q (emitted=%+v)", text.String(), emitted)
 	}
 }
+
+func TestRedactJSONRejectsTrailingNonJSON(t *testing.T) {
+	const tok = "sk-proj-abcdefghijklmnop1234"
+	for _, raw := range []string{
+		`{"ok":1} ` + tok,
+		`{"ok":1} {"secret":"` + tok + `"}`,
+	} {
+		out := string(redact.JSON(json.RawMessage(raw), nil))
+		if strings.Contains(out, tok) || !strings.Contains(out, redact.Placeholder) {
+			t.Errorf("trailing payload bypassed redactJSON: %q -> %q", raw, out)
+		}
+	}
+}
+
+type scriptStreamAdapter struct {
+	id     string
+	stream func(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error)
+}
+
+func (a *scriptStreamAdapter) ID() string   { return a.id }
+func (a *scriptStreamAdapter) Kind() string { return "api" }
+func (a *scriptStreamAdapter) Models(context.Context) ([]llm.ModelInfo, error) {
+	return []llm.ModelInfo{{ID: "default"}}, nil
+}
+func (a *scriptStreamAdapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+	return a.stream(ctx, req, onChunk)
+}
+
+func TestStreamUseMiddlewareWaterfallAndPostRedaction(t *testing.T) {
+	root := t.TempDir()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{llm.Plugin, nil},
+		{router.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"s/default"}}},
+		{agentloop.Plugin, nil},
+		{credentials.Plugin, nil},
+		{redact.Plugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+	r := h.Root()
+	creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+	const secretBefore = "before-next-secret-X9"
+	const secretAfter = "after-next-secret-Y7"
+	creds.Set("mem:before", secretBefore)
+	creds.Set("mem:after", secretAfter)
+
+	kernel.Use[*llm.Registry](r, llm.ServiceKey).Register(r, &scriptStreamAdapter{
+		id: "s",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			for _, ch := range []llm.Chunk{
+				{Type: "thinking", Text: "Consider Bear"},
+				{Type: "text", Text: "Hello world Bear"},
+			} {
+				if err := onChunk(ch); err != nil {
+					return llm.Response{}, err
+				}
+			}
+			return llm.Response{
+				StopReason: "end_turn",
+				Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+					{Type: "thinking", Text: "Consider Bear"},
+					{Type: "text", Text: "Hello world Bear"},
+				}},
+			}, nil
+		},
+	})
+
+	// A downstream StreamChunk.Use plugin injects secrets both BEFORE calling next
+	// and AFTER next returns, and applies a legitimate return-path marker "[tag]".
+	llm.StreamChunk.Use(r, func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
+		if (ch.Type == "text" || ch.Type == "thinking") && ch.Text != "" {
+			ch.Text += " " + secretBefore
+		}
+		out, err := next(ctx, ch)
+		if err != nil {
+			return out, err
+		}
+		if (out.Type == "text" || out.Type == "thinking") && out.Text != "" {
+			out.Text += " [tag] " + secretAfter
+		}
+		return out, nil
+	})
+
+	var thinking, text strings.Builder
+	agentloop.Stream.Listen(r, func(e agentloop.StreamEvent) {
+		if strings.Contains(e.Chunk.Text, secretBefore) || strings.Contains(e.Chunk.Text, secretAfter) {
+			t.Errorf("unredacted secret reached StreamEvent: %+v", e.Chunk)
+		}
+		switch e.Chunk.Type {
+		case "thinking":
+			thinking.WriteString(e.Chunk.Text)
+		case "text":
+			text.WriteString(e.Chunk.Text)
+		}
+	})
+
+	a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Enqueue(agent.Input{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+
+	gotThinking, gotText := thinking.String(), text.String()
+	if !strings.Contains(gotThinking, "Consider ") || !strings.Contains(gotThinking, "Bear") || !strings.Contains(gotThinking, "[tag]") {
+		t.Fatalf("unexpected streamed thinking: %q", gotThinking)
+	}
+	if !strings.Contains(gotText, "Hello world ") || !strings.Contains(gotText, "Bear") || !strings.Contains(gotText, "[tag]") {
+		t.Fatalf("unexpected streamed text: %q", gotText)
+	}
+	if strings.Contains(gotThinking, secretBefore) || strings.Contains(gotThinking, secretAfter) ||
+		strings.Contains(gotText, secretBefore) || strings.Contains(gotText, secretAfter) {
+		t.Fatalf("secret leaked in stream: thinking=%q text=%q", gotThinking, gotText)
+	}
+}
+
+func TestStreamFailoverAfterUnclosedPEMDoesNotSwallowNextAttempt(t *testing.T) {
+	root := t.TempDir()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{llm.Plugin, nil},
+		{router.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"m1/default", "m2/default"}}},
+		{agentloop.Plugin, nil},
+		{credentials.Plugin, nil},
+		{redact.Plugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+	r := h.Root()
+	reg := kernel.Use[*llm.Registry](r, llm.ServiceKey)
+	// First model emits an unclosed PEM key (leaving inPEM=true) and fails mid-stream.
+	reg.Register(r, &scriptStreamAdapter{
+		id: "m1",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			_ = onChunk(llm.Chunk{Type: "text", Text: "attempt1\n-----BEGIN RSA PRIVATE KEY-----\nMID_STREAM_PEM_BODY"})
+			return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Message: "stream reset"}
+		},
+	})
+	// Failover model on the same step ctx returns a normal reply that must not be swallowed.
+	reg.Register(r, &scriptStreamAdapter{
+		id: "m2",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			_ = onChunk(llm.Chunk{Type: "text", Text: "Recovered cleanly Bear"})
+			return llm.Response{
+				StopReason: "end_turn",
+				Message:    llm.TextMessage(llm.RoleAssistant, "Recovered cleanly Bear"),
+			}, nil
+		},
+	})
+
+	var streamed strings.Builder
+	agentloop.Stream.Listen(r, func(e agentloop.StreamEvent) {
+		if strings.Contains(e.Chunk.Text, "MID_STREAM_PEM_BODY") {
+			t.Errorf("failed attempt PEM body leaked: %q", e.Chunk.Text)
+		}
+		if e.Chunk.Type == "text" {
+			streamed.WriteString(e.Chunk.Text)
+		}
+	})
+
+	a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	if _, err := a.Enqueue(agent.Input{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("not idle")
+	}
+
+	if !strings.Contains(streamed.String(), "Recovered cleanly Bear") {
+		t.Fatalf("failover attempt reply was swallowed or truncated: %q", streamed.String())
+	}
+	last, ok := ss.Last(session.TypeAssistantMessage)
+	if !ok {
+		t.Fatal("missing assistant message")
+	}
+	var m session.AssistantMessage
+	if err := last.Decode(&m); err != nil || m.Message.Text() != "Recovered cleanly Bear" {
+		t.Fatalf("saved assistant message = %q (err=%v)", m.Message.Text(), err)
+	}
+}

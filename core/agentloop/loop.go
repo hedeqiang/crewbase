@@ -1369,25 +1369,37 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		// it, after the chunk listeners): kept if they stop the reply.
 		var shown strings.Builder
 
-		emitChunk := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+		emit := func(c llm.Chunk) {
 			if c.Type == "text" {
 				shown.WriteString(c.Text)
 			}
 			if c.Type != "done" {
 				Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: c})
 			}
-			return c, nil
 		}
-		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {
+		identity := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil }
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		streamCtx := llm.WithStreamFlush(attemptCtx, emit)
+		resp, err := ad.Stream(attemptCtx, req, func(ch llm.Chunk) error {
 			if ch.Text != "" || ch.ToolCall != nil {
 				firstOnce.Do(func() { first = time.Since(started) })
 			}
-			_, err := llm.StreamChunk.Run(d, ctx, ch, emitChunk)
-			return err
+			out, err := llm.StreamChunk.Run(d, streamCtx, ch, identity)
+			if err != nil {
+				return err
+			}
+			emit(out)
+			return nil
 		})
 		if err == nil {
-			_, _ = llm.StreamChunk.Run(d, ctx, llm.Chunk{Type: "done"}, emitChunk)
+			if out, ferr := llm.StreamChunk.Run(d, streamCtx, llm.Chunk{Type: "done"}, identity); ferr == nil && out.Text != "" {
+				emit(out)
+			}
+		} else {
+			// Clear per-attempt stream middleware state without emitting residual text.
+			_, _ = llm.StreamChunk.Run(d, llm.WithStreamFlush(attemptCtx, nil), llm.Chunk{Type: "done"}, identity)
 		}
+		cancelAttempt()
 		recordFailure := func(cause error) {
 			llm.TrackExtra(d, llm.ExtraCall{Purpose: "attempt", Agent: a.ID(), Session: ss.ID(), InputID: in.ID, Model: ref, Kind: ad.Kind(), Usage: resp.Usage}, started, ctx, cause)
 		}
