@@ -1,8 +1,12 @@
 package vecindex
 
 import (
+	"context"
 	"database/sql"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -152,5 +156,51 @@ func TestResolverUnavailableProvider(t *testing.T) {
 	v, info, err := r.QueryVector(t.Context(), openTestDB(t), input[0], "", "")
 	if err != nil || info.Model != LocalModelID || !slices.Equal(v, r.local.EmbedOne(input[0])) {
 		t.Fatalf("offline search: info=%+v err=%v", info, err)
+	}
+}
+
+type stubEmbedder struct {
+	vecs [][]float32
+}
+
+func (s stubEmbedder) Embed(_ context.Context, _ llm.EmbedRequest) (llm.EmbedResponse, error) {
+	return llm.EmbedResponse{Vectors: s.vecs}, nil
+}
+
+func TestResolverCustomEndpoint(t *testing.T) {
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"object":"embedding","index":1,"embedding":[0,1]},{"object":"embedding","index":0,"embedding":[1,0]}]}`)
+	}))
+	defer srv.Close()
+
+	r := NewResolver(nil, ResolverConfig{
+		ModelRef: "text-embedding-3-small",
+		Endpoint: srv.URL,
+		KeyFunc:  func(context.Context) (string, error) { return "sk-custom-key", nil },
+	})
+	vecs, info, err := r.EmbedStrict(t.Context(), []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/embeddings" || gotAuth != "Bearer sk-custom-key" {
+		t.Fatalf("path=%q auth=%q", gotPath, gotAuth)
+	}
+	if info.Model != "custom/text-embedding-3-small" || info.Dim != 2 || len(vecs) != 2 || vecs[0][0] != 1 || vecs[1][1] != 1 {
+		t.Fatalf("info=%+v vecs=%+v", info, vecs)
+	}
+
+	// Injected EndpointEmbedder takes precedence over the HTTP SDK client.
+	r.SetConfig(ResolverConfig{
+		ModelRef:         "injected-model",
+		Endpoint:         "https://unused.example/v1",
+		EndpointEmbedder: stubEmbedder{vecs: [][]float32{{3, 4}}},
+	})
+	vecs, info, err = r.EmbedStrict(t.Context(), []string{"hello"})
+	if err != nil || info.Model != "custom/injected-model" || len(vecs) != 1 || math.Abs(float64(vecs[0][0]-0.6)) > 1e-5 {
+		t.Fatalf("injected: info=%+v vecs=%+v err=%v", info, vecs, err)
 	}
 }

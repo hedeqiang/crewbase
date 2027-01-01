@@ -30,6 +30,7 @@ package catalog
 // (organisations and teams).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/oauth2"
+	ghoauth "golang.org/x/oauth2/github"
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/features/mcp"
@@ -82,7 +86,6 @@ type githubSignIn struct {
 	clientID, slug      string
 	base, api           string
 	client              *http.Client
-	unit                time.Duration // polling interval unit (tests shorten it)
 	tick, refreshBefore time.Duration
 
 	mu    sync.Mutex
@@ -111,7 +114,7 @@ func newGitHubSignIn(s *Service, cfg Config) *githubSignIn {
 		base:     trim(cfg.GitHubURL, "https://github.com"),
 		api:      trim(cfg.GitHubAPIURL, "https://api.github.com"),
 		client:   &http.Client{Timeout: 30 * time.Second},
-		unit:     time.Second, tick: time.Minute, refreshBefore: 10 * time.Minute,
+		tick:     time.Minute, refreshBefore: 10 * time.Minute,
 		flows: map[string]*deviceFlow{},
 	}
 }
@@ -122,6 +125,85 @@ func (s *Service) signInReady(kind string) bool {
 }
 
 func (g *githubSignIn) app() bool { return strings.HasPrefix(g.clientID, "Iv") }
+
+// oauthConfig builds the golang.org/x/oauth2 configuration for GitHub or GHE.
+func (g *githubSignIn) oauthConfig(clientID string, includeScopes bool) *oauth2.Config {
+	ep := ghoauth.Endpoint
+	if g.base != "https://github.com" {
+		ep.AuthURL = g.base + "/login/oauth/authorize"
+		ep.TokenURL = g.base + "/login/oauth/access_token"
+		ep.DeviceAuthURL = g.base + "/login/device/code"
+	}
+	ep.AuthStyle = oauth2.AuthStyleInParams
+	cfg := &oauth2.Config{
+		ClientID: clientID,
+		Endpoint: ep,
+	}
+	if includeScopes && !strings.HasPrefix(clientID, "Iv") {
+		cfg.Scopes = strings.Fields(githubScope)
+	}
+	return cfg
+}
+
+// githubOAuthTransport ensures GitHub's OAuth endpoints answer JSON and
+// normalizes GitHub's HTTP 200 {"error": ...} responses on /login/device/code
+// to HTTP 400 so oauth2.Config.DeviceAuth returns a typed *oauth2.RetrieveError.
+type githubOAuthTransport struct {
+	base http.RoundTripper
+}
+
+func (t githubOAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	r := req.Clone(req.Context())
+	if r.Header.Get("Accept") == "" {
+		r.Header.Set("Accept", "application/json")
+	}
+	resp, err := base.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasSuffix(r.URL.Path, "/login/device/code") {
+		b, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		var probe struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(b, &probe) == nil && probe.Error != "" {
+			resp.StatusCode = http.StatusBadRequest
+			resp.Status = "400 Bad Request"
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(b))
+		resp.ContentLength = int64(len(b))
+	}
+	return resp, nil
+}
+
+func (g *githubSignIn) oauthContext(ctx context.Context) context.Context {
+	cl := *g.client
+	cl.Transport = githubOAuthTransport{base: g.client.Transport}
+	return context.WithValue(ctx, oauth2.HTTPClient, &cl)
+}
+
+func formatOAuthError(err error) error {
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		switch {
+		case re.ErrorDescription != "" && re.ErrorCode != "":
+			return fmt.Errorf("GitHub: %s (%s)", re.ErrorDescription, re.ErrorCode)
+		case re.ErrorCode != "":
+			return fmt.Errorf("GitHub: %s", re.ErrorCode)
+		case re.Response != nil:
+			return fmt.Errorf("GitHub answered %s", re.Response.Status)
+		}
+	}
+	return err
+}
 
 // SignInView is a device sign-in as the API shows it.
 type SignInView struct {
@@ -144,52 +226,6 @@ type deviceFlow struct {
 	cancel context.CancelFunc
 }
 
-// tokenAnswer is GitHub's answer from the device code and token endpoints.
-type tokenAnswer struct {
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	ExpiresIn       int    `json:"expires_in"`
-	Interval        int    `json:"interval"`
-
-	AccessToken           string `json:"access_token"`
-	RefreshToken          string `json:"refresh_token"`
-	RefreshTokenExpiresIn int    `json:"refresh_token_expires_in"`
-
-	Error       string `json:"error"`
-	Description string `json:"error_description"`
-}
-
-func (a tokenAnswer) err() error {
-	if a.Description != "" {
-		return fmt.Errorf("GitHub: %s (%s)", a.Description, a.Error)
-	}
-	return fmt.Errorf("GitHub: %s", a.Error)
-}
-
-func (g *githubSignIn) post(ctx context.Context, path string, form url.Values) (tokenAnswer, error) {
-	var a tokenAnswer
-	req, err := http.NewRequestWithContext(ctx, "POST", g.base+path, strings.NewReader(form.Encode()))
-	if err != nil {
-		return a, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := g.client.Do(req)
-	if err != nil {
-		return a, err
-	}
-	defer res.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err := json.Unmarshal(b, &a); err != nil {
-		return a, fmt.Errorf("GitHub answered %s", res.Status)
-	}
-	if a.Error == "" && res.StatusCode >= 300 {
-		a.Error = res.Status
-	}
-	return a, nil
-}
-
 // Start begins a device sign-in for preset id (replacing one in progress).
 // scope is the MCP scope a newly created server gets.
 func (g *githubSignIn) Start(id, scope string) (SignInView, error) {
@@ -200,37 +236,31 @@ func (g *githubSignIn) Start(id, scope string) (SignInView, error) {
 	if p.SignIn != "github" || g.clientID == "" {
 		return SignInView{}, ErrNoSignIn
 	}
-	form := url.Values{"client_id": {g.clientID}}
-	if !g.app() {
-		form.Set("scope", githubScope)
-	}
+	cfg := g.oauthConfig(g.clientID, true)
 	ctx, cancel := context.WithCancel(g.s.c.Context())
-	a, err := g.post(ctx, "/login/device/code", form)
-	if err == nil && a.Error != "" {
-		err = a.err()
-	}
-	if err == nil && (a.DeviceCode == "" || a.UserCode == "") {
+	da, err := cfg.DeviceAuth(g.oauthContext(ctx))
+	if err == nil && (da.DeviceCode == "" || da.UserCode == "") {
 		err = errors.New("GitHub: no device code in the answer")
 	}
 	if err != nil {
 		cancel()
-		return SignInView{}, err
+		return SignInView{}, formatOAuthError(err)
 	}
-	if a.VerificationURI == "" {
-		a.VerificationURI = g.base + "/login/device"
+	if da.VerificationURI == "" {
+		da.VerificationURI = g.base + "/login/device"
 	}
-	if a.ExpiresIn <= 0 {
-		a.ExpiresIn = 900
+	if da.Expiry.IsZero() {
+		da.Expiry = time.Now().Add(15 * time.Minute).UTC()
 	}
-	f := &deviceFlow{cancel: cancel, view: SignInView{State: "pending", UserCode: a.UserCode, VerificationURI: a.VerificationURI,
-		ExpiresAt: time.Now().Add(time.Duration(a.ExpiresIn) * time.Second).UTC()}}
+	f := &deviceFlow{cancel: cancel, view: SignInView{State: "pending", UserCode: da.UserCode, VerificationURI: da.VerificationURI,
+		ExpiresAt: da.Expiry.UTC()}}
 	g.mu.Lock()
 	if old := g.flows[id]; old != nil {
 		old.cancel()
 	}
 	g.flows[id] = f
 	g.mu.Unlock()
-	go g.poll(ctx, f, p, scope, a)
+	go g.poll(ctx, f, p, scope, cfg, da)
 	return f.view, nil
 }
 
@@ -264,80 +294,86 @@ func (g *githubSignIn) set(f *deviceFlow, fn func(*SignInView)) {
 	g.mu.Unlock()
 }
 
-func (g *githubSignIn) poll(ctx context.Context, f *deviceFlow, p Preset, scope string, code tokenAnswer) {
+func isTransientDevicePollErr(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		// Definite OAuth error codes (access_denied, expired_token,
+		// incorrect_device_code, etc.) are terminal; HTTP 5xx without an
+		// OAuth error code is transient.
+		return re.ErrorCode == "" && re.Response != nil && re.Response.StatusCode >= http.StatusInternalServerError
+	}
+	// Non-RetrieveError (network hiccup, EOF, temporary dial failure) is transient.
+	return true
+}
+
+func (g *githubSignIn) poll(ctx context.Context, f *deviceFlow, p Preset, scope string, cfg *oauth2.Config, da *oauth2.DeviceAuthResponse) {
 	defer f.cancel()
-	interval := time.Duration(max(code.Interval, 1)) * g.unit
-	deadline := time.Now().Add(time.Duration(code.ExpiresIn) * time.Second)
 	fail := func(state string, err error) {
 		g.set(f, func(v *SignInView) { v.State, v.Error = state, err.Error() })
 	}
+	var tok *oauth2.Token
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(interval):
+		var err error
+		tok, err = cfg.DeviceAccessToken(g.oauthContext(ctx), da)
+		if err == nil {
+			break
 		}
-		if time.Now().After(deadline) {
-			fail("expired", errors.New("the code expired before it was entered"))
-			return
-		}
-		a, err := g.post(ctx, "/login/oauth/access_token", url.Values{"client_id": {g.clientID}, "device_code": {code.DeviceCode},
-			"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}})
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil { // a network hiccup: try again
+		if errors.Is(err, context.DeadlineExceeded) || (!da.Expiry.IsZero() && time.Now().After(da.Expiry)) {
+			fail("expired", errors.New("the code expired before it was entered"))
+			return
+		}
+		if isTransientDevicePollErr(err) {
+			// Network hiccup or GitHub 5xx: keep polling until da.Expiry;
+			// DeviceAccessToken waits da.Interval before the next request.
 			continue
 		}
-		switch a.Error {
-		case "":
-		case "authorization_pending":
-			continue
-		case "slow_down":
-			if a.Interval > 0 {
-				interval = time.Duration(a.Interval) * g.unit
-			} else {
-				interval += 5 * g.unit
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) {
+			switch re.ErrorCode {
+			case "expired_token", "token_expired":
+				fail("expired", formatOAuthError(err))
+			case "access_denied":
+				fail("denied", formatOAuthError(err))
+			default:
+				fail("error", formatOAuthError(err))
 			}
-			continue
-		case "expired_token", "token_expired":
-			fail("expired", a.err())
-			return
-		case "access_denied":
-			fail("denied", a.err())
-			return
-		default:
-			fail("error", a.err())
 			return
 		}
-		if a.AccessToken == "" {
-			fail("error", errors.New("GitHub: no access token in the answer"))
-			return
-		}
-		server, err := g.store(p, scope, a)
-		if err != nil {
-			fail("error", err)
-			return
-		}
-		// whether the App is installed anywhere is known before "done",
-		// so the dialog never shows a finished sign-in without that hint
-		none := false
-		if g.app() {
-			if n, err := g.installations(ctx, a.AccessToken); err == nil && n == 0 {
-				none = true
-			}
-		}
-		g.set(f, func(v *SignInView) {
-			v.State, v.Server = "done", server
-			if none {
-				v.NoInstallation = true
-				if g.slug != "" {
-					v.InstallURL = g.base + "/apps/" + url.PathEscape(g.slug) + "/installations/new"
-				}
-			}
-		})
+		fail("error", err)
 		return
 	}
+	if tok.AccessToken == "" {
+		fail("error", errors.New("GitHub: no access token in the answer"))
+		return
+	}
+	server, err := g.store(p, scope, cfg.ClientID, tok)
+	if err != nil {
+		fail("error", err)
+		return
+	}
+	// whether the App is installed anywhere is known before "done",
+	// so the dialog never shows a finished sign-in without that hint
+	none := false
+	if g.app() {
+		if n, err := g.installations(ctx, tok.AccessToken); err == nil && n == 0 {
+			none = true
+		}
+	}
+	g.set(f, func(v *SignInView) {
+		v.State, v.Server = "done", server
+		if none {
+			v.NoInstallation = true
+			if g.slug != "" {
+				v.InstallURL = g.base + "/apps/" + url.PathEscape(g.slug) + "/installations/new"
+			}
+		}
+	})
 }
 
 // refreshState is kept under mcp.SignInRef(server).
@@ -359,7 +395,7 @@ func tokenInput(p Preset) string {
 
 // store keeps the token and creates (or, signing in again, updates and
 // reconnects) the preset's server.
-func (g *githubSignIn) store(p Preset, scope string, a tokenAnswer) (string, error) {
+func (g *githubSignIn) store(p Preset, scope, clientID string, tok *oauth2.Token) (string, error) {
 	svc, cs := g.s.mcp(), g.s.creds()
 	if svc == nil {
 		return "", errors.New("the mcp service is not running")
@@ -367,7 +403,7 @@ func (g *githubSignIn) store(p Preset, scope string, a tokenAnswer) (string, err
 	if cs == nil {
 		return "", errors.New("no credential store is available to keep the token")
 	}
-	in := map[string]string{tokenInput(p): a.AccessToken}
+	in := map[string]string{tokenInput(p): tok.AccessToken}
 	if _, ok := svc.Get(p.Server); !ok {
 		if _, err := g.s.addServer(svc, p, Request{Inputs: in, Scope: scope}); err != nil {
 			return "", err
@@ -382,7 +418,7 @@ func (g *githubSignIn) store(p Preset, scope string, a tokenAnswer) (string, err
 				return "", fmt.Errorf("store %s: %w", ref, err)
 			}
 		}
-		g.saveRefresh(cs, p.Server, a)
+		g.saveRefresh(cs, p.Server, clientID, tok)
 		_, err = svc.Update(p.Server, func(x *mcp.Server) {
 			if x.Headers == nil {
 				x.Headers = map[string]string{}
@@ -394,20 +430,24 @@ func (g *githubSignIn) store(p Preset, scope string, a tokenAnswer) (string, err
 		})
 		return p.Server, err
 	}
-	g.saveRefresh(cs, p.Server, a)
+	g.saveRefresh(cs, p.Server, clientID, tok)
 	return p.Server, nil
 }
 
-func (g *githubSignIn) saveRefresh(cs *credentials.Service, server string, a tokenAnswer) {
+func (g *githubSignIn) saveRefresh(cs *credentials.Service, server, clientID string, tok *oauth2.Token) {
 	ref := mcp.SignInRef(server)
-	if a.RefreshToken == "" || a.ExpiresIn <= 0 {
+	if tok.RefreshToken == "" || tok.Expiry.IsZero() {
 		_ = cs.Delete(ref) // a token that does not expire
 		return
 	}
-	st := refreshState{RefreshToken: a.RefreshToken, ClientID: g.clientID,
-		Expiry: time.Now().Add(time.Duration(a.ExpiresIn) * time.Second).UTC()}
-	if a.RefreshTokenExpiresIn > 0 {
-		st.RefreshExpiry = time.Now().Add(time.Duration(a.RefreshTokenExpiresIn) * time.Second).UTC()
+	if clientID == "" {
+		clientID = g.clientID
+	}
+	st := refreshState{RefreshToken: tok.RefreshToken, ClientID: clientID, Expiry: tok.Expiry.UTC()}
+	if raw := tok.Extra("refresh_token_expires_in"); raw != nil {
+		if secs, ok := raw.(float64); ok && secs > 0 {
+			st.RefreshExpiry = time.Now().Add(time.Duration(secs) * time.Second).UTC()
+		}
 	}
 	b, _ := json.Marshal(st)
 	if err := cs.Set(ref, string(b)); err != nil {
@@ -484,24 +524,31 @@ func (g *githubSignIn) refreshDue(ctx context.Context) {
 		if id == "" {
 			id = g.clientID
 		}
-		a, err := g.post(ctx, "/login/oauth/access_token", url.Values{"client_id": {id}, "grant_type": {"refresh_token"}, "refresh_token": {st.RefreshToken}})
+		cfg := g.oauthConfig(id, false)
+		tok, err := cfg.TokenSource(g.oauthContext(ctx), &oauth2.Token{
+			RefreshToken: st.RefreshToken,
+			Expiry:       time.Unix(1, 0),
+		}).Token()
 		if err != nil {
-			continue // offline: next tick
-		}
-		if a.Error != "" || a.AccessToken == "" {
-			g.s.c.Log().Warn("catalog: GitHub token refresh failed", "server", p.Server, "err", a.err())
-			if refreshRevoked[a.Error] {
-				// revoked or expired: the server answers 401 and the person signs in again
-				_ = cs.Delete(ref)
+			var re *oauth2.RetrieveError
+			if errors.As(err, &re) {
+				g.s.c.Log().Warn("catalog: GitHub token refresh failed", "server", p.Server, "err", formatOAuthError(err))
+				if refreshRevoked[re.ErrorCode] {
+					// revoked or expired: the server answers 401 and the person signs in again
+					_ = cs.Delete(ref)
+				}
 			}
-			// anything else (rate limit, a 5xx, an empty answer) keeps the
+			// anything else (offline, rate limit, a 5xx, an empty answer) keeps the
 			// refresh token and tries again at the next tick
 			continue
 		}
-		if err := cs.Set(mcp.SecretRef(p.Server, strings.ToLower(tokenInput(p))), a.AccessToken); err != nil {
+		if tok.AccessToken == "" {
 			continue
 		}
-		g.saveRefresh(cs, p.Server, a)
+		if err := cs.Set(mcp.SecretRef(p.Server, strings.ToLower(tokenInput(p))), tok.AccessToken); err != nil {
+			continue
+		}
+		g.saveRefresh(cs, p.Server, id, tok)
 		if _, err := svc.Update(p.Server, func(*mcp.Server) {}); err != nil { // reconnect with the new token
 			g.s.c.Log().Warn("catalog: reconnect after refresh", "server", p.Server, "err", err)
 		}

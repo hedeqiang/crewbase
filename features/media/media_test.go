@@ -60,17 +60,21 @@ func (f *fakeOpenAI) handler(t *testing.T) http.Handler {
 			for range int(n) {
 				data = append(data, fmt.Sprintf(`{"b64_json":%q}`, img))
 			}
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(data, ","))
 		case r.URL.Path == "/images/edits":
 			_ = r.ParseMultipartForm(10 << 20)
 			f.editFiles = len(r.MultipartForm.File["image[]"])
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"data":[{"b64_json":%q}]}`, img)
 		case r.Method == "POST" && r.URL.Path == "/videos":
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &f.videoBody)
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"id":"video_abc","status":"queued","progress":0}`)
 		case r.URL.Path == "/videos/video_abc":
 			f.polls++
+			w.Header().Set("Content-Type", "application/json")
 			if f.polls < 2 {
 				fmt.Fprint(w, `{"id":"video_abc","status":"in_progress","progress":50}`)
 				return

@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -32,15 +31,17 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // Media limits.
 const (
-	maxImageJSON  = 160 << 20 // an images response (base64 of up to 10 images)
-	MaxImageBytes = 40 << 20  // one decoded image
-	maxVideoPoll  = 1 << 20
+	MaxImageBytes = 40 << 20 // one decoded image
 )
 
 var (
@@ -50,69 +51,6 @@ var (
 
 // SetPollInterval changes how often video jobs are polled (tests).
 func (a *Adapter) SetPollInterval(d time.Duration) { a.pollEvery = d }
-
-// do sends one request with the key and headers, returning the response
-// for 2xx and a classified error otherwise.
-func (a *Adapter) do(ctx context.Context, method, path string, body io.Reader, ctype string) (*http.Response, string, error) {
-	key, err := a.keys.Key(ctx, a.id)
-	if err != nil {
-		return nil, "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, body)
-	if err != nil {
-		return nil, key, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "bad request url"}
-	}
-	if ctype != "" {
-		req.Header.Set("Content-Type", ctype)
-	}
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	for k, v := range a.headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		return nil, key, common.TransportError(ctx, a.id, err, key)
-	}
-	if resp.StatusCode/100 != 2 {
-		defer resp.Body.Close()
-		return nil, key, common.HTTPError(a.id, resp, key)
-	}
-	return resp, key, nil
-}
-
-func (a *Adapter) doJSON(ctx context.Context, method, path string, in, out any, limit int64) error {
-	var body io.Reader
-	ctype := ""
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body, ctype = bytes.NewReader(b), "application/json"
-	}
-	resp, key, err := a.do(ctx, method, path, body, ctype)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	return a.decode(ctx, resp, out, limit, key)
-}
-
-func (a *Adapter) decode(ctx context.Context, resp *http.Response, out any, limit int64, key string) error {
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return common.StreamReadError(ctx, a.id, err)
-	}
-	if int64(len(b)) > limit {
-		return &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response too large"}
-	}
-	if err := json.Unmarshal(b, out); err != nil {
-		return &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: common.Sanitize("unexpected response: "+err.Error(), key)}
-	}
-	return nil
-}
 
 // sizeFor maps an aspect ratio to a size every GPT image model takes.
 func sizeFor(aspect string) string {
@@ -141,22 +79,21 @@ func ratio(aspect string) (int, int, bool) {
 	return w, h, true
 }
 
-type imagesResponse struct {
-	Data []struct {
-		B64JSON       string `json:"b64_json"`
-		URL           string `json:"url"`
-		RevisedPrompt string `json:"revised_prompt"`
-	} `json:"data"`
-	OutputFormat string `json:"output_format"`
-	Usage        *struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage"`
+func cleanFileName(name string) string {
+	name = strings.NewReplacer(`"`, "", "\\", "", "\r", "", "\n", "").Replace(name)
+	if name == "" {
+		return "image.png"
+	}
+	return name
 }
 
 // GenerateImages implements llm.ImageGenerator (generations, or edits
-// when req.Inputs are given).
+// when req.Inputs are given) via the official OpenAI SDK.
 func (a *Adapter) GenerateImages(ctx context.Context, req llm.ImageRequest) (llm.ImageResult, error) {
+	opts, key, err := a.options(ctx)
+	if err != nil {
+		return llm.ImageResult{}, err
+	}
 	size := req.Size
 	if size == "" {
 		size = sizeFor(req.Aspect)
@@ -165,50 +102,46 @@ func (a *Adapter) GenerateImages(ctx context.Context, req llm.ImageRequest) (llm
 	if n <= 0 {
 		n = 1
 	}
-	var out imagesResponse
+	svc := sdk.NewImageService(opts...)
+	var out *sdk.ImagesResponse
 	if len(req.Inputs) == 0 {
-		body := map[string]any{"model": req.Model, "prompt": req.Prompt, "n": n}
+		params := sdk.ImageGenerateParams{
+			Model:  sdk.ImageModel(req.Model),
+			Prompt: req.Prompt,
+			N:      param.NewOpt(int64(n)),
+		}
 		if size != "" {
-			body["size"] = size
+			params.Size = sdk.ImageGenerateParamsSize(size)
 		}
 		if req.Quality != "" {
-			body["quality"] = req.Quality
+			params.Quality = sdk.ImageGenerateParamsQuality(req.Quality)
 		}
-		if err := a.doJSON(ctx, http.MethodPost, "/images/generations", body, &out, maxImageJSON); err != nil {
-			return llm.ImageResult{}, err
-		}
+		out, err = svc.Generate(ctx, params)
 	} else {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		fields := [][2]string{{"model", req.Model}, {"prompt", req.Prompt}, {"n", strconv.Itoa(n)}}
+		files := make([]io.Reader, len(req.Inputs))
+		for i, in := range req.Inputs {
+			files[i] = sdk.File(bytes.NewReader(in.Data), cleanFileName(in.Name), in.Mime)
+		}
+		params := sdk.ImageEditParams{
+			Model:  sdk.ImageModel(req.Model),
+			Prompt: req.Prompt,
+			N:      param.NewOpt(int64(n)),
+			Image:  sdk.ImageEditParamsImageUnion{OfFileArray: files},
+		}
 		if size != "" {
-			fields = append(fields, [2]string{"size", size})
+			params.Size = sdk.ImageEditParamsSize(size)
 		}
 		if req.Quality != "" {
-			fields = append(fields, [2]string{"quality", req.Quality})
+			params.Quality = sdk.ImageEditParamsQuality(req.Quality)
 		}
-		for _, f := range fields {
-			_ = mw.WriteField(f[0], f[1])
-		}
-		for _, in := range req.Inputs {
-			if err := filePart(mw, "image[]", in); err != nil {
-				return llm.ImageResult{}, err
-			}
-		}
-		_ = mw.Close()
-		resp, key, err := a.do(ctx, http.MethodPost, "/images/edits", &buf, mw.FormDataContentType())
-		if err != nil {
-			return llm.ImageResult{}, err
-		}
-		err = a.decode(ctx, resp, &out, maxImageJSON, key)
-		resp.Body.Close()
-		if err != nil {
-			return llm.ImageResult{}, err
-		}
+		out, err = svc.Edit(ctx, params)
+	}
+	if err != nil {
+		return llm.ImageResult{}, a.classifyErr(ctx, err, key)
 	}
 	var res llm.ImageResult
-	if out.Usage != nil {
-		res.Usage = llm.Usage{InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens}
+	if out.JSON.Usage.Valid() {
+		res.Usage = llm.Usage{InputTokens: int(out.Usage.InputTokens), OutputTokens: int(out.Usage.OutputTokens)}
 	}
 	for _, d := range out.Data {
 		var data []byte
@@ -241,11 +174,7 @@ func (a *Adapter) GenerateImages(ctx context.Context, req llm.ImageRequest) (llm
 
 func filePart(mw *multipart.Writer, field string, in llm.InputImage) error {
 	h := make(textproto.MIMEHeader)
-	name := strings.NewReplacer(`"`, "", "\\", "", "\r", "", "\n", "").Replace(in.Name)
-	if name == "" {
-		name = "image.png"
-	}
-	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, name))
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, cleanFileName(in.Name)))
 	h.Set("Content-Type", in.Mime)
 	w, err := mw.CreatePart(h)
 	if err != nil {
@@ -309,8 +238,14 @@ type videoJob struct {
 	} `json:"error"`
 }
 
-// GenerateVideo implements llm.VideoGenerator: create, poll, download.
+// GenerateVideo implements llm.VideoGenerator: create, poll, download via the
+// SDK request pipeline (for OpenAI-compatible gateways such as magpie).
 func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progress func(llm.VideoProgress)) (llm.Video, error) {
+	opts, key, err := a.options(ctx)
+	if err != nil {
+		return llm.Video{}, err
+	}
+	cl := sdk.Client{Options: opts}
 	var job videoJob
 	size := videoSize(req)
 	if req.Image == nil {
@@ -321,8 +256,8 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 		if size != "" {
 			body["size"] = size
 		}
-		if err := a.doJSON(ctx, http.MethodPost, "/videos", body, &job, maxVideoPoll); err != nil {
-			return llm.Video{}, err
+		if err := cl.Post(ctx, "videos", body, &job); err != nil {
+			return llm.Video{}, a.classifyErr(ctx, err, key)
 		}
 	} else {
 		var buf bytes.Buffer
@@ -339,14 +274,8 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 			return llm.Video{}, err
 		}
 		_ = mw.Close()
-		resp, key, err := a.do(ctx, http.MethodPost, "/videos", &buf, mw.FormDataContentType())
-		if err != nil {
-			return llm.Video{}, err
-		}
-		err = a.decode(ctx, resp, &job, maxVideoPoll, key)
-		resp.Body.Close()
-		if err != nil {
-			return llm.Video{}, err
+		if err := cl.Post(ctx, "videos", nil, &job, option.WithRequestBody(mw.FormDataContentType(), &buf)); err != nil {
+			return llm.Video{}, a.classifyErr(ctx, err, key)
 		}
 	}
 	if job.ID == "" || strings.ContainsAny(job.ID, "/?#") {
@@ -362,9 +291,9 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 		}
 		switch job.Status {
 		case "completed":
-			resp, _, err := a.do(ctx, http.MethodGet, "/videos/"+url.PathEscape(job.ID)+"/content", nil, "")
-			if err != nil {
-				return llm.Video{}, err
+			var resp *http.Response
+			if err := cl.Get(ctx, "videos/"+url.PathEscape(job.ID)+"/content", nil, &resp, option.WithHeader("Accept", "application/binary")); err != nil {
+				return llm.Video{}, a.classifyErr(ctx, err, key)
 			}
 			mime := resp.Header.Get("Content-Type")
 			if mime == "" || !strings.HasPrefix(mime, "video/") {
@@ -383,13 +312,15 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 			return llm.Video{}, ctx.Err()
 		case <-time.After(every):
 		}
-		id := job.ID
-		if err := a.doJSON(ctx, http.MethodGet, "/videos/"+url.PathEscape(id), nil, &job, maxVideoPoll); err != nil {
-			if llm.KindOf(err) == llm.ErrRateLimited || llm.KindOf(err) == llm.ErrUnavailable {
-				job = videoJob{ID: id, Status: "in_progress", Progress: job.Progress}
+		id, prevProgress := job.ID, job.Progress
+		job = videoJob{}
+		if err := cl.Get(ctx, "videos/"+url.PathEscape(id), nil, &job); err != nil {
+			cerr := a.classifyErr(ctx, err, key)
+			if llm.KindOf(cerr) == llm.ErrRateLimited || llm.KindOf(cerr) == llm.ErrUnavailable {
+				job = videoJob{ID: id, Status: "in_progress", Progress: prevProgress}
 				continue // a blip while polling: keep waiting
 			}
-			return llm.Video{}, err
+			return llm.Video{}, cerr
 		}
 		if job.ID == "" {
 			job.ID = id

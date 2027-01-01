@@ -3,14 +3,24 @@
 package live
 
 import (
+	"bytes"
 	"context"
-	"net"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
+	lark "github.com/larksuite/oapi-sdk-go/v3"
+	ws "github.com/larksuite/oapi-sdk-go/v3/ws"
+
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/providers/im/feishu"
@@ -31,41 +41,122 @@ func TestFeishuNetworkRecovery(t *testing.T) {
 	if err != nil || len(secret) == 0 {
 		t.Fatal("cannot read credential file")
 	}
-	// The SDK copies the default dialer when constructing its WebSocket client.
-	// Keep the actual TLS handshake and only interrupt this test's socket.
-	sockets := make(chan net.Conn, 8)
-	old := websocket.DefaultDialer
-	d := *old
-	d.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
-		if err == nil {
-			select {
-			case sockets <- conn:
-			case <-ctx.Done():
-				conn.Close()
-				return nil, ctx.Err()
+
+	// Relay the Feishu WS bootstrap and socket through a local coder/websocket
+	// proxy so the real upstream TLS connection stays intact while the test can
+	// drop individual sockets without mutating global dialer state.
+	upstreamBase, _ := url.Parse(lark.FeishuBaseUrl)
+	reverseProxy := httputil.NewSingleHostReverseProxy(upstreamBase)
+	var mu sync.Mutex
+	var upstreamWSURL string
+	conns := make(chan *websocket.Conn, 8)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case ws.GenEndpointUri:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
 			}
+			req, err := http.NewRequestWithContext(r.Context(), r.Method, lark.FeishuBaseUrl+ws.GenEndpointUri, bytes.NewReader(body))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			req.Header = r.Header.Clone()
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			var ep ws.EndpointResp
+			if resp.StatusCode == http.StatusOK && json.Unmarshal(raw, &ep) == nil && ep.Data != nil && ep.Data.Url != "" {
+				mu.Lock()
+				upstreamWSURL = ep.Data.Url
+				mu.Unlock()
+				if u, err := url.Parse(ep.Data.Url); err == nil {
+					ep.Data.Url = "ws://" + r.Host + "/ws-proxy?" + u.RawQuery
+					if rewritten, err := json.Marshal(&ep); err == nil {
+						raw = rewritten
+					}
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(raw)
+		case "/ws-proxy":
+			mu.Lock()
+			target := upstreamWSURL
+			mu.Unlock()
+			up, _, err := websocket.Dial(r.Context(), target, nil)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			down, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				up.CloseNow()
+				return
+			}
+			select {
+			case conns <- down:
+			case <-r.Context().Done():
+				down.CloseNow()
+				up.CloseNow()
+				return
+			}
+			pipeCtx, cancelPipe := context.WithCancel(t.Context())
+			defer cancelPipe()
+			var wg sync.WaitGroup
+			pipe := func(dst, src *websocket.Conn) {
+				defer cancelPipe()
+				for {
+					typ, data, err := src.Read(pipeCtx)
+					if err != nil {
+						dst.CloseNow()
+						return
+					}
+					if err := dst.Write(pipeCtx, typ, data); err != nil {
+						src.CloseNow()
+						return
+					}
+				}
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				pipe(up, down)
+			}()
+			pipe(down, up)
+			wg.Wait()
+		default:
+			reverseProxy.ServeHTTP(w, r)
 		}
-		return conn, err
-	}
-	websocket.DefaultDialer = &d
-	t.Cleanup(func() { websocket.DefaultDialer = old })
+	}))
+	t.Cleanup(proxySrv.Close)
+
 	e := imtest.New(t)
 	if err = e.Creds.Set("mem:recovery", strings.TrimSpace(string(secret))); err != nil {
 		t.Fatal("credential unavailable")
 	}
-	cfg := feishu.Config{AppID: id, Config: im.Config{BriefOnly: true, BotTokenRef: "mem:recovery"}}
+	cfg := feishu.Config{AppID: id, Domain: proxySrv.URL, Config: im.Config{BriefOnly: true, BotTokenRef: "mem:recovery"}}
 	g, err := im.Start(e.Host.Root(), "feishu", cfg.Config, func(g *im.Gateway) (im.Transport, error) { return feishu.New(g, cfg), nil })
 	if err != nil {
 		t.Fatal("start failed")
 	}
-	connected := func(since time.Time) net.Conn {
+	connected := func(since time.Time) *websocket.Conn {
 		t.Helper()
 		deadline := time.After(120 * time.Second)
-		var socket net.Conn
+		var socket *websocket.Conn
 		for {
 			select {
-			case socket = <-sockets:
+			case socket = <-conns:
 			case <-time.After(100 * time.Millisecond):
 				status := g.Status()
 				if socket != nil && status.Connected && status.Since.After(since) {
@@ -78,7 +169,7 @@ func TestFeishuNetworkRecovery(t *testing.T) {
 	}
 	first := connected(time.Time{})
 	started := time.Now()
-	if err := first.Close(); err != nil {
+	if err := first.CloseNow(); err != nil {
 		t.Fatal("cannot interrupt test socket")
 	}
 	if connected(started) == first {

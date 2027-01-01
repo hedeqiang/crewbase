@@ -29,6 +29,7 @@ type fakeGitHub struct {
 	expires  int // expires_in in answers (0 = token does not expire)
 	gotScope []string
 	slowAt   map[int]bool
+	pollBusy int // answer this many device polls with 503
 	busy     int // answer this many refreshes with 503
 }
 
@@ -76,6 +77,11 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			}
 			f.polls++
 			switch {
+			case f.pollBusy > 0:
+				f.pollBusy--
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"message":"try later"}`))
 			case f.deny:
 				answer(w, map[string]any{"error": "access_denied", "error_description": "The authorization request was denied."})
 			case f.slowAt[f.polls]:
@@ -142,7 +148,6 @@ func (e *env) useFake(t *testing.T, f *fakeGitHub, clientID, slug string) *githu
 	t.Helper()
 	s := kernel.Use[*Service](e.h.Root(), ServiceKey)
 	g := newGitHubSignIn(s, Config{GitHubClientID: clientID, GitHubAppSlug: slug, GitHubURL: f.ts.URL, GitHubAPIURL: f.ts.URL})
-	g.unit = 10 * time.Millisecond
 	s.gh = g
 	return g
 }
@@ -150,14 +155,21 @@ func (e *env) useFake(t *testing.T, f *fakeGitHub, clientID, slug string) *githu
 func (e *env) signIn(t *testing.T, want string) SignInView {
 	t.Helper()
 	var v SignInView
-	waitFor(t, "sign-in "+want, func() bool {
+	deadline := time.Now().Add(20 * time.Second)
+	for {
 		code, raw := e.do(t, "GET", "/api/catalog/github/signin", nil)
 		if code != 200 {
 			t.Fatal(code, raw)
 		}
 		_ = json.Unmarshal([]byte(raw), &v)
-		return v.State != "pending"
-	})
+		if v.State != "pending" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for sign-in %s", want)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if v.State != want {
 		t.Fatalf("%+v", v)
 	}
@@ -255,6 +267,8 @@ func TestGitHubDeviceFlow(t *testing.T) {
 func TestGitHubDeviceFlowAgainAndDenied(t *testing.T) {
 	t.Setenv("CREWBASE_GITHUB_CLIENT_ID", "")
 	f := newFakeGitHub(t)
+	f.slowAt = nil
+	f.pollBusy = 1
 	withPresets(t, githubPreset(f.ts.URL+"/mcp"))
 	e := newEnv(t)
 	e.useFake(t, f, "Iv1.test", "")

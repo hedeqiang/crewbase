@@ -4,15 +4,12 @@
 package vecindex
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -22,6 +19,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 )
@@ -335,6 +335,9 @@ type ResolverConfig struct {
 	KeyFunc func(ctx context.Context) (string, error)
 	// HTTPClient is used for custom Endpoint requests (defaults to 30s timeout).
 	HTTPClient *http.Client
+	// EndpointEmbedder optionally overrides the default OpenAI-compatible SDK
+	// client used when Endpoint is configured (keeps internal/ decoupled from providers/).
+	EndpointEmbedder llm.Embedder
 }
 
 // Resolver selects and invokes either a provider-backed neural llm.Embedder,
@@ -641,53 +644,52 @@ func EmbeddingsURL(endpoint string) string {
 }
 
 func (r *Resolver) embedEndpoint(ctx context.Context, cfg ResolverConfig, endpoint, model string, texts []string) ([][]float32, error) {
-	payload, err := json.Marshal(map[string]any{
-		"model": model,
-		"input": texts,
-	})
-	if err != nil {
-		return nil, err
+	if cfg.EndpointEmbedder != nil {
+		resp, err := cfg.EndpointEmbedder.Embed(ctx, llm.EmbedRequest{Model: model, Input: texts})
+		if err != nil {
+			return nil, err
+		}
+		return resp.Vectors, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, EmbeddingsURL(endpoint), bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
+	baseURL := strings.TrimSuffix(EmbeddingsURL(endpoint), "/embeddings") + "/"
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	req.Header.Set("Content-Type", "application/json")
+	opts := []option.RequestOption{
+		option.WithBaseURL(baseURL),
+		option.WithMaxRetries(0),
+		option.WithHTTPClient(client),
+	}
+	if strings.HasPrefix(baseURL, "http://") {
+		opts = append(opts, option.WithUnsafeAllowHTTP())
+	}
 	if cfg.KeyFunc != nil {
 		key, err := cfg.KeyFunc(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
+			opts = append(opts, option.WithAPIKey(key))
 		}
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := client.Do(req)
+	svc := openai.NewEmbeddingService(opts...)
+	resp, err := svc.New(ctx, openai.EmbeddingNewParams{
+		Model: openai.EmbeddingModel(model),
+		Input: openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
-		return nil, fmt.Errorf("embeddings endpoint HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	var er struct {
-		Data []struct {
-			Index     int       `json:"index"`
-			Embedding []float32 `json:"embedding"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&er); err != nil {
-		return nil, fmt.Errorf("decode embeddings response: %w", err)
-	}
-	sort.SliceStable(er.Data, func(i, j int) bool { return er.Data[i].Index < er.Data[j].Index })
-	out := make([][]float32, len(er.Data))
-	for i, d := range er.Data {
-		out[i] = d.Embedding
+	data := append([]openai.Embedding(nil), resp.Data...)
+	sort.SliceStable(data, func(i, j int) bool { return data[i].Index < data[j].Index })
+	out := make([][]float32, len(data))
+	for i, d := range data {
+		v, err := d.Float32()
+		if err != nil {
+			return nil, fmt.Errorf("decode embeddings response: %w", err)
+		}
+		out[i] = v
 	}
 	return out, nil
 }

@@ -64,6 +64,7 @@ func TestGeminiGenerateImages(t *testing.T) {
 		_ = json.Unmarshal(b, &body)
 		hdr = r.Header.Clone()
 		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"id":"v1_x","status":"completed","object":"interaction","steps":[
 		 {"type":"user_input","content":[{"type":"text","text":"..."}]},
 		 {"type":"model_output","content":[{"type":"text","text":"Here you go"},{"type":"image","mime_type":"image/png","data":%q}]}]}`,
@@ -96,6 +97,7 @@ func TestGeminiGenerateImages(t *testing.T) {
 
 func TestGeminiImageRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"I can't draw that."}]}]}`)
 	}))
 	defer srv.Close()
@@ -110,6 +112,7 @@ func TestGeminiVideoInline(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &body)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"id":"v1_y","status":"completed","steps":[{"type":"model_output","content":[{"type":"video","mime_type":"video/mp4","data":%q}]}]}`,
 			base64.StdEncoding.EncodeToString([]byte("\x00\x00\x00\x18ftypisomfake")))
 	}))
@@ -137,9 +140,11 @@ func TestGeminiVideoByURI(t *testing.T) {
 		defer mu.Unlock()
 		switch {
 		case r.URL.Path == "/v1beta/interactions":
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"status":"completed","steps":[{"type":"model_output","content":[{"type":"video","mime_type":"video/mp4","uri":%q}]}]}`,
 				srvURL+"/v1beta/files/abc123:download?alt=media")
 		case r.URL.Path == "/v1beta/files/abc123":
+			w.Header().Set("Content-Type", "application/json")
 			checks++
 			if checks < 2 {
 				fmt.Fprint(w, `{"name":"files/abc123","state":"PROCESSING"}`)
@@ -173,6 +178,7 @@ func TestGeminiVideoByURI(t *testing.T) {
 
 func TestGeminiVideoURIOtherHostRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"status":"completed","steps":[{"type":"model_output","content":[{"type":"video","uri":"https://evil.example/v1beta/files/x:download"}]}]}`)
 	}))
 	defer srv.Close()
