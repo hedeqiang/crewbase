@@ -171,11 +171,14 @@ func TestTools(t *testing.T) {
 	if !strings.Contains(r.Content, "#2 [ready] build — "+dev.ID()+" (you)") {
 		t.Fatalf("list:\n%s", r.Content)
 	}
-	// open tasks reach the model's system prompt
+	// open tasks reach the model via transient Reminders without mutating req.System
 	req, err := agentloop.Request.Run(kernel.For(h.Root(), dev.ID()), context.Background(), agentloop.RequestArgs{Agent: dev, Session: ss, Request: &llm.Request{System: "base"}},
 		func(_ context.Context, x agentloop.RequestArgs) (*llm.Request, error) { return x.Request, nil })
-	if err != nil || !strings.Contains(req.System, "#2 [ready] build") || !strings.HasPrefix(req.System, "base") {
-		t.Fatalf("system: %v %q", err, req.System)
+	if err != nil || req.System != "base" {
+		t.Fatalf("system should remain untouched: err=%v system=%q", err, req.System)
+	}
+	if got := llm.FormatReminders(req.Reminders); !strings.Contains(got, "#2 [ready] build") {
+		t.Fatalf("reminders missing open task: %q", got)
 	}
 }
 

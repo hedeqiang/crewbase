@@ -148,16 +148,45 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 
 var callSeq atomic.Int64
 
+func isReminderPart(p llm.Part) bool {
+	return p.Type == "text" && strings.HasPrefix(p.Text, "<system-reminder>") && strings.HasSuffix(p.Text, "</system-reminder>")
+}
+
+func isReminderOnly(m llm.Message) bool {
+	if m.Role != llm.RoleUser || len(m.Parts) == 0 {
+		return false
+	}
+	for _, p := range m.Parts {
+		if !isReminderPart(p) {
+			return false
+		}
+	}
+	return true
+}
+
+func userTextWithoutReminders(m llm.Message) string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		if p.Type == "text" && !isReminderPart(p) {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
 func (a *Adapter) respond(req llm.Request) llm.Response {
 	if len(req.Messages) == 0 {
 		return text("(empty)")
 	}
 	last := req.Messages[len(req.Messages)-1]
+	if isReminderOnly(last) && len(req.Messages) >= 2 {
+		last = req.Messages[len(req.Messages)-2]
+	}
 	if last.Role == llm.RoleTool {
 		r := last.Parts[0].ToolResult
 		return text(fmt.Sprintf("Tool %s returned: %s", r.Name, r.Content))
 	}
-	t := lastInstruction(last.Text())
+	t := lastInstruction(userTextWithoutReminders(last))
 	if rest, ok := strings.CutPrefix(t, "/tool "); ok {
 		line, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
 		name, args, _ := strings.Cut(line, " ")

@@ -115,7 +115,7 @@ func TestRequestUsesCurrentChannelRoster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	system := func(id string, member *agent.Agent) string {
+	reminders := func(id string, member *agent.Agent) string {
 		t.Helper()
 		ss, err := agents.Sessions().Get(id)
 		if err != nil {
@@ -127,12 +127,15 @@ func TestRequestUsesCurrentChannelRoster(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return r.System
+		if r.System != "base" {
+			t.Fatalf("channel context mutated req.System: %q", r.System)
+		}
+		return llm.FormatReminders(r.Reminders)
 	}
-	if got := system(a.Spec().Session, a); got != "base" {
+	if got := reminders(a.Spec().Session, a); got != "" {
 		t.Fatalf("channel context leaked into private session: %q", got)
 	}
-	got := system(ch.ID, a)
+	got := reminders(ch.ID, a)
 	if !strings.Contains(got, "Current owner: ada") || !strings.Contains(got, `"role":"Bo role","sameWorkspace":true`) || strings.Contains(got, "Cy role") || strings.Contains(got, project) {
 		t.Fatal(got)
 	}
@@ -143,7 +146,7 @@ func TestRequestUsesCurrentChannelRoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitAll(b)
-	got = system(ch.ID, a)
+	got = reminders(ch.ID, a)
 	if !strings.Contains(got, "Current owner: bo") || !strings.Contains(got, `"role":"Cy role","sameWorkspace":false`) || !strings.Contains(got, "Only the current owner") {
 		t.Fatal(got)
 	}

@@ -911,10 +911,10 @@ func (s *Service) guardBudget(a *agent.Agent, ss *session.Session) error {
 	return fmt.Errorf("goal budget exceeded (%s): %s", code, detail)
 }
 
-// systemNote returns a concise reminder for the LLM system prompt when an
-// active authorized goal is attached to the session, so even the very first
-// user-initiated turn knows it is pursuing a persistent autonomous goal.
-func (s *Service) systemNote(a *agent.Agent, ss *session.Session) string {
+// reminderNote returns a concise per-step reminder when an active authorized
+// goal is attached to the session, so even the very first user-initiated turn
+// knows it is pursuing a persistent autonomous goal without mutating req.System.
+func (s *Service) reminderNote(a *agent.Agent, ss *session.Session) string {
 	if a == nil || ss == nil {
 		return ""
 	}
@@ -1319,8 +1319,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			if err != nil || req == nil || x.Agent == nil || x.Session == nil {
 				return req, err
 			}
-			if note := s.systemNote(x.Agent, x.Session); note != "" {
-				req.System = strings.TrimSpace(req.System + "\n\n" + note)
+			if note := s.reminderNote(x.Agent, x.Session); note != "" {
+				req.Reminders = append(req.Reminders, note)
 			}
 			return req, nil
 		})

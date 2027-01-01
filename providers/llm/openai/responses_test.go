@@ -291,3 +291,54 @@ func TestComputerHistoryWithoutTheTool(t *testing.T) {
 		t.Fatalf("OpenAI input lost its computer items: %s", in)
 	}
 }
+
+func TestResponsesPromptCacheKey(t *testing.T) {
+	var cap captured
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cap.set(r)
+		sse(w, completed(`{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}`, `{"input_tokens":5,"output_tokens":1}`))
+	}))
+	defer srv.Close()
+
+	key := llm.PromptCacheKey("agent-1", "sess-resp")
+	ask := func(model, cacheKey string) llm.Request {
+		return llm.Request{
+			Model:          model,
+			System:         "sys",
+			Messages:       []llm.Message{llm.TextMessage(llm.RoleUser, "hi")},
+			PromptCacheKey: cacheKey,
+		}
+	}
+
+	// Official OpenAI preset serializes prompt_cache_key on /responses.
+	official := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+		pc.Preset = "openai"
+		pc.Responses = ResponsesAlways
+	})
+	if _, err := official.Stream(context.Background(), ask("gpt-5", key), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := cap.body["prompt_cache_key"]; got != key {
+		t.Fatalf("official Responses prompt_cache_key = %v, want %q", got, key)
+	}
+
+	// Empty key omits prompt_cache_key.
+	if _, err := official.Stream(context.Background(), ask("gpt-5", ""), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := cap.body["prompt_cache_key"]; present {
+		t.Fatalf("empty key should omit prompt_cache_key, got %v", cap.body["prompt_cache_key"])
+	}
+
+	// Third-party provider with explicit ResponsesAlways must not send prompt_cache_key.
+	thirdParty := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+		pc.ID = "custom-proxy"
+		pc.Responses = ResponsesAlways
+	})
+	if _, err := thirdParty.Stream(context.Background(), ask("gpt-5", key), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := cap.body["prompt_cache_key"]; present {
+		t.Fatalf("third-party Responses endpoint must not send prompt_cache_key, got %v", cap.body["prompt_cache_key"])
+	}
+}

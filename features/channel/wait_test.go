@@ -25,7 +25,7 @@ func TestWaitForMember(t *testing.T) {
 		reply := func(s string) (llm.Response, error) {
 			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, s)}, nil
 		}
-		if strings.Contains(req.System, "Your ID: "+a.ID()) {
+		if req.Agent == a.ID() {
 			<-waiting // still working while Ben decides to wait
 			return reply("42 rows")
 		}

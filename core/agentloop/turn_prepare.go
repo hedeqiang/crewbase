@@ -427,14 +427,16 @@ func (l *loop) prepareStepRequest(
 		// a plain chat stays plain whatever a Request listener added
 		req.System, req.Tools, req.NativeTools, req.Reminders = "", nil, nil, nil
 	}
-	// Only the adapter receives private notes. Include them in sizing and
-	// prefix validation, but don't persist them in sent.json or the log.
+	// Only the adapter receives private notes. Attach them as transient tail
+	// reminders so they are sized for compaction without mutating req.System
+	// (preserving publicSystem == req.System and shared_prefix reuse) or
+	// leaking into sent.json or the persisted session log.
 	publicSystem := req.System
 	if in.Personal != "" && !a.IsChat() {
 		if source, ok := kernel.Lookup[PrivateContext](l.c, PrivateContextKey); ok {
 			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return source.HideTool(in, t.Name) })
 			if extra := source.Recall(in); extra != "" {
-				req.System += "\n\n" + extra
+				req.Reminders = append(req.Reminders, extra)
 			}
 		}
 	}

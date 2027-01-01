@@ -307,7 +307,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			if open == 0 {
 				return req, nil
 			}
-			req.System = strings.TrimSpace(req.System + "\n\n" + Format(b, x.Agent.ID()) +
+			req.Reminders = append(req.Reminders, Format(b, x.Agent.ID())+
 				"\nKeep the board current with task_plan (or task_update for individual tasks): mark doing when you start a step, done when finished, blocked with a note when stuck.")
 			return req, nil
 		})

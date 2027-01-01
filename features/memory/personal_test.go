@@ -31,6 +31,19 @@ func personalEnv(t *testing.T, root string) (*env, *mock.Adapter) {
 	return e, ad.(*mock.Adapter)
 }
 
+func reminderText(req llm.Request) string {
+	if len(req.Messages) == 0 {
+		return ""
+	}
+	last := req.Messages[len(req.Messages)-1]
+	for i := len(last.Parts) - 1; i >= 0; i-- {
+		if last.Parts[i].Type == "text" && strings.HasPrefix(last.Parts[i].Text, "<system-reminder>") {
+			return last.Parts[i].Text
+		}
+	}
+	return ""
+}
+
 func personalTurn(t *testing.T, a *agent.Agent, ad *mock.Adapter, in agent.Input) string {
 	t.Helper()
 	n := len(ad.Requests())
@@ -40,7 +53,11 @@ func personalTurn(t *testing.T, a *agent.Agent, ad *mock.Adapter, in agent.Input
 	if !agentloop.WaitIdle(a, 5*time.Second) || len(ad.Requests()) <= n {
 		t.Fatal("no model request")
 	}
-	return ad.Requests()[n].System
+	req := ad.Requests()[n]
+	if strings.Contains(req.System, "Current personal records") || strings.Contains(req.System, "Automatic personal memory") || strings.Contains(req.System, "Crewbase manages personal memory") {
+		t.Fatalf("personal memory leaked into req.System: %q", req.System)
+	}
+	return reminderText(req)
 }
 
 func TestPersonalMemoryFollowsOnlyItsPrivateAudience(t *testing.T) {

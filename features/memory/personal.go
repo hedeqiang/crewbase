@@ -355,6 +355,10 @@ func (s *personalService) PrivateList(in agent.Input) bool {
 	return in.Personal != "" && privateListRequest(in.Text) && s.eligible(in)
 }
 
+// Recall selects personal memory records relevant to in.Text. The agent loop
+// attaches the returned block as a transient per-turn <system-reminder> on the
+// tail message rather than mutating req.System, keeping the static system
+// prompt cacheable and reusable for shared-prefix compaction.
 func (s *personalService) Recall(in agent.Input) string {
 	if sharedRequest.MatchString(strings.TrimSpace(in.Text)) {
 		return ""

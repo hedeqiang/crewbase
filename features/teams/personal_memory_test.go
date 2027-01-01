@@ -28,7 +28,20 @@ func TestPersonalContextStopsWhenTeamGainsViewer(t *testing.T) {
 			t.Fatal(code, out)
 		}
 		calls := ad.(*mock.Adapter).Requests()
-		return calls[len(calls)-1].System
+		req := calls[len(calls)-1]
+		if strings.Contains(req.System, "River") {
+			t.Fatalf("personal memory leaked into req.System: %q", req.System)
+		}
+		if len(req.Messages) == 0 {
+			return ""
+		}
+		last := req.Messages[len(req.Messages)-1]
+		for i := len(last.Parts) - 1; i >= 0; i-- {
+			if last.Parts[i].Type == "text" && strings.HasPrefix(last.Parts[i].Text, "<system-reminder>") {
+				return last.Parts[i].Text
+			}
+		}
+		return ""
 	}
 	ask("我叫 River")
 	if !strings.Contains(ask("我叫什么？"), "River") {

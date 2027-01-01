@@ -362,15 +362,27 @@ func TestTopicQueuedPrompts(t *testing.T) {
 			t.Fatalf("requests: %d", len(requests))
 		}
 		req := requests[0]
-		var text string
+		var bodyText, reminderText string
 		for _, m := range req.Messages {
-			text += m.Text()
+			for _, p := range m.Parts {
+				if p.Type != "text" {
+					continue
+				}
+				if strings.HasPrefix(p.Text, "<system-reminder>") {
+					reminderText += p.Text
+				} else {
+					bodyText += p.Text
+				}
+			}
+		}
+		if strings.Contains(req.System, msg) || strings.Contains(req.System, first) || strings.Contains(req.System, "This turn works in topic #") {
+			t.Fatalf("dynamic channel topic/focus context polluted req.System: %q", req.System)
 		}
 		if tc.same {
-			if !strings.HasSuffix(text, msg) || !strings.Contains(req.System, msg) ||
-				strings.Count(text, "[the message this turn answers]") != 2 ||
-				strings.Contains(text, "queued for a later turn") || strings.Contains(req.System, "each one addressed to you gets its own turn") {
-				t.Fatalf("joined correction lost: %s", text)
+			if !strings.HasSuffix(bodyText, msg) || !strings.Contains(reminderText, msg) ||
+				strings.Count(bodyText, "[the message this turn answers]") != 2 ||
+				strings.Contains(bodyText, "queued for a later turn") || strings.Contains(reminderText, "each one addressed to you gets its own turn") {
+				t.Fatalf("joined correction lost: body=%s reminder=%s", bodyText, reminderText)
 			}
 			continue
 		}
@@ -378,11 +390,11 @@ func TestTopicQueuedPrompts(t *testing.T) {
 		if tc.move {
 			current, pending = pending, current
 		}
-		if strings.Contains(text+req.System, pending) {
-			t.Fatal("leaked a pending request", text)
+		if strings.Contains(bodyText+reminderText+req.System, pending) {
+			t.Fatal("leaked a pending request", bodyText, reminderText)
 		}
-		if !strings.Contains(text, "queued for a later turn") || !strings.HasSuffix(text, current) {
-			t.Fatal(text)
+		if !strings.Contains(bodyText, "queued for a later turn") || !strings.HasSuffix(bodyText, current) {
+			t.Fatal(bodyText)
 		}
 	}
 }

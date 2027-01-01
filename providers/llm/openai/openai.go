@@ -471,6 +471,9 @@ func (a *Adapter) mapMessages(system string, msgs []llm.Message, files map[strin
 		for _, p := range m.Parts {
 			switch p.Type {
 			case "text":
+				if text.Len() > 0 && strings.HasPrefix(p.Text, "<system-reminder>") {
+					text.WriteString("\n\n")
+				}
 				text.WriteString(p.Text)
 			case "tool_call":
 				if tc := p.ToolCall; tc != nil {
@@ -605,6 +608,14 @@ func (a *Adapter) params(req llm.Request) (sdk.ChatCompletionNewParams, map[stri
 	return a.paramsWith(req, nil)
 }
 
+// supportsPromptCacheKey reports whether OpenAI's prompt_cache_key parameter
+// is safe to send to this endpoint and model. Third-party OpenAI-compatible
+// providers (DeepSeek, OpenRouter, Ollama, Qwen, etc.) may reject unknown
+// top-level fields with HTTP 400.
+func (a *Adapter) supportsPromptCacheKey(model string) bool {
+	return a.official || (a.kind == "gateway" && OpenAIFamily(model))
+}
+
 func (a *Adapter) paramsWith(req llm.Request, files map[string]string) (sdk.ChatCompletionNewParams, map[string]any) {
 	p := sdk.ChatCompletionNewParams{
 		Model:    shared.ChatModel(req.Model),
@@ -613,6 +624,9 @@ func (a *Adapter) paramsWith(req llm.Request, files map[string]string) (sdk.Chat
 	extra := map[string]any{}
 	if a.streamUsage {
 		p.StreamOptions = sdk.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}
+	}
+	if req.PromptCacheKey != "" && a.supportsPromptCacheKey(req.Model) {
+		p.PromptCacheKey = param.NewOpt(req.PromptCacheKey)
 	}
 	if req.MaxTokens > 0 {
 		if a.maxField == "max_completion_tokens" {

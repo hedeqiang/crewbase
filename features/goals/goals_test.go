@@ -931,12 +931,12 @@ func TestSetGoalNoKickoffInjectsFirstTurnContext(t *testing.T) {
 	a, _ := e.agents.Create(agent.Spec{Name: "A"})
 	ss, _ := a.Session()
 	var mu sync.Mutex
-	var seenSystem string
+	var seenReq llm.Request
 	var calls int
 	e.mock.Script = func(req llm.Request) (llm.Response, error) {
 		mu.Lock()
 		calls++
-		seenSystem = req.System
+		seenReq = req
 		mu.Unlock()
 		return callResp("done", "goal_complete", `{"summary":"shipped via @goal"}`)
 	}
@@ -955,17 +955,24 @@ func TestSetGoalNoKickoffInjectsFirstTurnContext(t *testing.T) {
 	if gotCalls != 0 {
 		t.Fatalf("expected 0 LLM calls when kickoff=false, got %d", gotCalls)
 	}
-	// Sending the user's own chat message starts turn 1 with the active goal injected into System.
+	// Sending the user's own chat message starts turn 1 with the active goal injected as a tail reminder.
 	if _, err := a.Enqueue(agent.Input{Session: ss.ID(), Text: "refactor auth and pass tests"}); err != nil {
 		t.Fatalf("enqueue user message: %v", err)
 	}
 	g := waitGoal(t, e, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusComplete })
 	agentloop.WaitIdle(a, 2*time.Second)
 	mu.Lock()
-	sys := seenSystem
+	req := seenReq
 	mu.Unlock()
-	if !strings.Contains(sys, "[Active autonomous goal]") || !strings.Contains(sys, "refactor auth and pass tests") {
-		t.Fatalf("expected active goal context in turn-1 System prompt, got %q", sys)
+	if strings.Contains(req.System, "[Active autonomous goal]") {
+		t.Fatalf("active goal reminder must not pollute req.System, got %q", req.System)
+	}
+	tail := ""
+	if len(req.Messages) > 0 {
+		tail = req.Messages[len(req.Messages)-1].Text()
+	}
+	if !strings.Contains(tail, "<system-reminder>") || !strings.Contains(tail, "[Active autonomous goal]") || !strings.Contains(tail, "refactor auth and pass tests") {
+		t.Fatalf("expected active goal context in turn-1 tail reminder, got %q", tail)
 	}
 	if g.Summary != "shipped via @goal" {
 		t.Fatalf("unexpected goal summary: %+v", g)

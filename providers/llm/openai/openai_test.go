@@ -596,3 +596,79 @@ func TestModelCapabilitiesInferenceAndOpenRouter(t *testing.T) {
 		t.Fatalf("claude-fable-5-1 = %q", gotOR["custom/claude-fable-5-1"])
 	}
 }
+
+func TestChatCompletionsPromptCacheKey(t *testing.T) {
+	var cap captured
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cap.set(r)
+		sse(w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
+	}))
+	defer srv.Close()
+
+	key := llm.PromptCacheKey("agent-1", "sess-1")
+	baseReq := func(model, cacheKey string) llm.Request {
+		return llm.Request{
+			Model:          model,
+			System:         "sys",
+			Messages:       []llm.Message{llm.TextMessage(llm.RoleUser, "hi")},
+			PromptCacheKey: cacheKey,
+		}
+	}
+
+	// Official OpenAI preset sends prompt_cache_key when set.
+	official := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+		pc.Preset = "openai"
+		pc.Responses = ResponsesNever
+	})
+	if _, err := official.Stream(context.Background(), baseReq("gpt-4o", key), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := cap.body["prompt_cache_key"]; got != key {
+		t.Fatalf("official Chat Completions prompt_cache_key = %v, want %q", got, key)
+	}
+
+	// Empty PromptCacheKey omits the field even on official OpenAI.
+	if _, err := official.Stream(context.Background(), baseReq("gpt-4o", ""), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := cap.body["prompt_cache_key"]; present {
+		t.Fatalf("empty key should omit prompt_cache_key, got %v", cap.body["prompt_cache_key"])
+	}
+
+	// Gateway sends prompt_cache_key for OpenAI models and omits it for non-OpenAI models.
+	gw := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+		pc.ID, pc.Kind, pc.Responses = "magpie", "gateway", ResponsesNever
+	})
+	if _, err := gw.Stream(context.Background(), baseReq("openai/gpt-4o", key), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := cap.body["prompt_cache_key"]; got != key {
+		t.Fatalf("gateway OpenAI model prompt_cache_key = %v, want %q", got, key)
+	}
+	if _, err := gw.Stream(context.Background(), baseReq("deepseek/deepseek-chat", key), func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := cap.body["prompt_cache_key"]; present {
+		t.Fatalf("gateway non-OpenAI model must omit prompt_cache_key, got %v", cap.body["prompt_cache_key"])
+	}
+
+	// Third-party OpenAI-compatible providers (DeepSeek, OpenRouter, Ollama/custom)
+	// must NOT receive prompt_cache_key to avoid HTTP 400 on unknown fields.
+	for _, tc := range []struct {
+		name  string
+		mod   func(*ProviderConfig)
+		model string
+	}{
+		{"deepseek", func(pc *ProviderConfig) { pc.ID, pc.Preset = "deepseek", "deepseek" }, "deepseek-chat"},
+		{"openrouter", func(pc *ProviderConfig) { pc.ID, pc.Preset = "openrouter", "openrouter" }, "openai/gpt-4o"},
+		{"local-ollama", func(pc *ProviderConfig) { pc.ID, pc.Kind = "ollama", "local" }, "llama3.3"},
+	} {
+		ad := newAdapter(t, srv.URL, tc.mod)
+		if _, err := ad.Stream(context.Background(), baseReq(tc.model, key), func(llm.Chunk) error { return nil }); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if _, present := cap.body["prompt_cache_key"]; present {
+			t.Fatalf("%s must not send prompt_cache_key, got %v", tc.name, cap.body["prompt_cache_key"])
+		}
+	}
+}

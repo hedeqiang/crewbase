@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
 	"github.com/openai/openai-go/v4/responses"
 	"github.com/openai/openai-go/v4/shared"
 
@@ -446,7 +447,11 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 	for k, v := range body {
 		extra = append(extra, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(common.Streaming(ctx), responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}, extra...)
+	params := responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}
+	if req.PromptCacheKey != "" && a.supportsPromptCacheKey(req.Model) {
+		params.PromptCacheKey = param.NewOpt(req.PromptCacheKey)
+	}
+	stream := svc.NewStreaming(common.Streaming(ctx), params, extra...)
 	defer stream.Close()
 
 	var done *rEvent

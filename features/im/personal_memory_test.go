@@ -45,8 +45,23 @@ func TestPrivateMemoryOnDirectMessagesOnly(t *testing.T) {
 	send("u-ben", true, "我叫什么？")
 	send("u-ada", false, "我叫 GroupOnly")
 	send("u-ada", true, "我叫什么？")
+	tailReminder := func(req llm.Request) string {
+		if len(req.Messages) == 0 {
+			return ""
+		}
+		last := req.Messages[len(req.Messages)-1]
+		for i := len(last.Parts) - 1; i >= 0; i-- {
+			if last.Parts[i].Type == "text" && strings.HasPrefix(last.Parts[i].Text, "<system-reminder>") {
+				return last.Parts[i].Text
+			}
+		}
+		return ""
+	}
 	r := m.Requests()
-	if len(r) != 4 || strings.Contains(r[1].System+r[2].System, "Starling") || strings.Contains(r[3].System, "GroupOnly") || !strings.Contains(r[3].System, "Starling") {
+	if len(r) != 4 || strings.Contains(r[3].System, "Starling") ||
+		strings.Contains(tailReminder(r[1])+tailReminder(r[2]), "Starling") ||
+		strings.Contains(tailReminder(r[3]), "GroupOnly") ||
+		!strings.Contains(tailReminder(r[3]), "Starling") {
 		t.Fatalf("broken DM isolation or recall (%d requests)", len(r))
 	}
 	send("u-ada", true, "/memory")
@@ -72,7 +87,7 @@ func TestPrivateMemoryOnDirectMessagesOnly(t *testing.T) {
 	}
 	send("u-ada", true, "/memory clear "+rev)
 	send("u-ada", true, "我叫什么？")
-	if r := m.Requests(); len(r) != 5 || strings.Contains(r[4].System, "Robin") {
+	if r := m.Requests(); len(r) != 5 || strings.Contains(r[4].System+tailReminder(r[4]), "Robin") {
 		t.Fatal("forgotten DM note returned")
 	}
 }
