@@ -14,7 +14,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,42 +28,127 @@ import (
 	"github.com/hedeqiang/crewbase/features/relay"
 )
 
-func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
-	cert := flag.String("tls-cert", "", "TLS certificate (PEM); omit behind a TLS proxy")
-	key := flag.String("tls-key", "", "TLS key (PEM)")
-	origins := flag.String("origins", "", "extra allowed web origins for device connections, comma-separated hosts")
-	maxHosts := flag.Int("max-hosts", 1000, "hosts online at once")
-	noWeb := flag.Bool("no-web", false, "do not serve the web app")
-	noHooks := flag.Bool("no-hooks", false, "do not accept public webhooks for hosts (/v1/hooks/…); they pass through the relay unencrypted")
-	flag.Parse()
+const (
+	defaultMaxHeaderBytes = 64 << 10
+	shutdownTimeout       = 5 * time.Second
+)
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	cfg := relay.ServerConfig{MaxHosts: *maxHosts, Log: log, NoHooks: *noHooks}
-	if *origins != "" {
-		cfg.Origins = strings.Split(*origins, ",")
+type config struct {
+	addr     string
+	tlsCert  string
+	tlsKey   string
+	origins  []string
+	maxHosts int
+	noWeb    bool
+	noHooks  bool
+}
+
+func parseFlags(args []string, stderr io.Writer) (config, error) {
+	fs := flag.NewFlagSet("crew-relay", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var (
+		cfg        config
+		originsRaw string
+	)
+	fs.StringVar(&cfg.addr, "addr", "127.0.0.1:8080", "listen address")
+	fs.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate (PEM); omit behind a TLS proxy")
+	fs.StringVar(&cfg.tlsKey, "tls-key", "", "TLS key (PEM)")
+	fs.StringVar(&originsRaw, "origins", "", "extra allowed web origins for device connections, comma-separated hosts")
+	fs.IntVar(&cfg.maxHosts, "max-hosts", 1000, "hosts online at once")
+	fs.BoolVar(&cfg.noWeb, "no-web", false, "do not serve the web app")
+	fs.BoolVar(&cfg.noHooks, "no-hooks", false, "do not accept public webhooks for hosts (/v1/hooks/…); they pass through the relay unencrypted")
+	if err := fs.Parse(args); err != nil {
+		return config{}, err
 	}
-	if web.Available() && !*noWeb {
-		cfg.Web = web.Dist
+	for _, part := range strings.Split(originsRaw, ",") {
+		if o := strings.TrimSpace(part); o != "" {
+			cfg.origins = append(cfg.origins, o)
+		}
 	}
-	srv := &http.Server{Addr: *addr, Handler: relay.NewServer(cfg).Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	return cfg, nil
+}
+
+func newRelayServer(cfg config, log *slog.Logger) (*relay.Server, *http.Server) {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	rcfg := relay.ServerConfig{
+		MaxHosts: cfg.maxHosts,
+		Origins:  cfg.origins,
+		Log:      log,
+		NoHooks:  cfg.noHooks,
+	}
+	if web.Available() && !cfg.noWeb {
+		rcfg.Web = web.Dist
+	}
+	rs := relay.NewServer(rcfg)
+	srv := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           rs.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    defaultMaxHeaderBytes,
+	}
+	return rs, srv
+}
+
+func run(ctx context.Context, cfg config, log *slog.Logger, onListen func(addr string)) error {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	rs, srv := newRelayServer(cfg, log)
+	ln, err := net.Listen("tcp", cfg.addr)
+	if err != nil {
+		return err
+	}
+	if onListen != nil {
+		onListen(ln.Addr().String())
+	}
+	log.Info("relay listening", "addr", ln.Addr().String(), "tls", cfg.tlsCert != "", "web", web.Available() && !cfg.noWeb)
+
+	errCh := make(chan error, 1)
 	go func() {
-		var err error
-		if *cert != "" {
-			err = srv.ListenAndServeTLS(*cert, *key)
+		var serveErr error
+		if cfg.tlsCert != "" {
+			serveErr = srv.ServeTLS(ln, cfg.tlsCert, cfg.tlsKey)
 		} else {
-			err = srv.ListenAndServe()
+			serveErr = srv.Serve(ln)
 		}
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
 		}
+		close(errCh)
 	}()
-	log.Info("relay listening", "addr", *addr, "tls", *cert != "", "web", cfg.Web != nil)
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+
+	select {
+	case err := <-errCh:
+		_ = rs.Close()
+		return err
+	case <-ctx.Done():
+		// Actively close hijacked Host/Client WebSocket connections before HTTP shutdown.
+		_ = rs.Close()
+		sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			_ = srv.Close()
+		}
+		return <-errCh
+	}
+}
+
+func main() {
+	cfg, err := parseFlags(os.Args[1:], os.Stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, cfg, log, nil); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

@@ -281,3 +281,60 @@ func TestStopHookAndManualTest(t *testing.T) {
 		t.Fatalf("expected exit 0 on manual test, got %+v", res)
 	}
 }
+
+func TestStopHookRespectsPluginShutdown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell test uses sh syntax")
+	}
+	prevGrace := stopShutdownGrace
+	stopShutdownGrace = 150 * time.Millisecond
+	t.Cleanup(func() { stopShutdownGrace = prevGrace })
+
+	dir := t.TempDir()
+	h := kernel.NewHost(nil)
+	if _, err := h.Load(tools.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(Plugin, kernel.LoadOptions{Config: map[string]any{"dir": dir}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := kernel.Use[*Service](h.Root(), ServiceKey)
+
+	started := filepath.Join(dir, "started.txt")
+	afterClose := filepath.Join(dir, "after_close.txt")
+	hk, err := svc.Save("", HookInput{
+		Name:       strPtr("Slow stop hook"),
+		Event:      strPtr(EventStop),
+		Agent:      strPtr("nova"),
+		Command:    strPtr(`touch "` + started + `"; sleep 30; touch "` + afterClose + `"`),
+		TimeoutSec: intPtr(60),
+		Enabled:    boolPtr(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agentloop.TurnEnded.Emit(h.Root(), agentloop.TurnEndEvent{Agent: "nova", Session: "s-shutdown"})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("stop hook never started")
+	}
+
+	startClose := time.Now()
+	h.Close()
+	if took := time.Since(startClose); took > 2*time.Second {
+		t.Fatalf("h.Close() waited %v for slow Stop hook, want bounded shutdown", took)
+	}
+	if _, err := os.Stat(afterClose); !os.IsNotExist(err) {
+		t.Fatal("stop hook continued running after shutdown")
+	}
+	if got, ok := svc.Get(hk.ID); ok && got.LastRun != nil {
+		t.Fatalf("shutdown-interrupted stop hook unexpectedly recorded LastRun: %+v", got.LastRun)
+	}
+}

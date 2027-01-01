@@ -56,6 +56,18 @@ var (
 	addr  = baseURL(env("CREWBASE_ADDR", "http://127.0.0.1:7788"))
 	root  = launch.DefaultRoot()
 	token string
+
+	// apiClient bounds standard REST calls so a hung daemon never blocks the CLI forever.
+	apiClient = &http.Client{Timeout: 60 * time.Second}
+	// sseClient exempts long-lived SSE streams from a whole-request timeout while
+	// still bounding TCP connect, TLS handshake, and initial response headers.
+	sseClient = &http.Client{
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+	}
 )
 
 func env(k, d string) string {
@@ -139,7 +151,7 @@ func call(method, path string, body, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("cannot reach crewd at %s (is it running?): %w", addr, err)
 	}
@@ -244,7 +256,7 @@ func chat(args []string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := sseClient.Do(req)
 	if err != nil {
 		return err
 	}

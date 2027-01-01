@@ -81,3 +81,13 @@ jobs:
       - name: Cross-compile for Windows
         if: runner.os == 'Linux'
         run: GOOS=windows GOARCH=amd64 go build ./...
+
+  vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

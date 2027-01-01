@@ -24,6 +24,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/catalog"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/plugins"
+	"github.com/hedeqiang/crewbase/features/skills"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -69,18 +70,33 @@ type Service struct {
 
 const ServiceKey = "addonupdates"
 
-func (s *Service) plugins() *plugins.Manager {
-	v, _ := kernel.Lookup[*plugins.Manager](s.c, plugins.ServiceKey)
+type pluginBackend interface {
+	Updates(ctx context.Context) ([]plugins.PluginUpdate, error)
+	Update(ctx context.Context, name string) (plugins.Installed, error)
+}
+
+type skillBackend interface {
+	SkillUpdates(ctx context.Context) ([]catalog.SkillUpdate, error)
+	UpdateSkill(ctx context.Context, agentID, folder string) (skills.Skill, error)
+}
+
+type appBackend interface {
+	CheckLocal(ctx context.Context) (agentdocs.LocalStatus, error)
+	UpdateLocal(ctx context.Context) (agentdocs.Status, error)
+}
+
+func (s *Service) plugins() pluginBackend {
+	v, _ := kernel.Lookup[pluginBackend](s.c, plugins.ServiceKey)
 	return v
 }
 
-func (s *Service) catalog() *catalog.Service {
-	v, _ := kernel.Lookup[*catalog.Service](s.c, catalog.ServiceKey)
+func (s *Service) catalog() skillBackend {
+	v, _ := kernel.Lookup[skillBackend](s.c, catalog.ServiceKey)
 	return v
 }
 
-func (s *Service) docs() *agentdocs.Service {
-	v, _ := kernel.Lookup[*agentdocs.Service](s.c, agentdocs.ServiceKey)
+func (s *Service) docs() appBackend {
+	v, _ := kernel.Lookup[appBackend](s.c, agentdocs.ServiceKey)
 	return v
 }
 
@@ -199,12 +215,12 @@ func (s *Service) Update(ctx context.Context, r UpdateRequest) (any, error) {
 	default:
 		err = errors.New("kind must be plugin, skill or app")
 	}
-	s.busy.Unlock()
 	if err != nil {
+		s.busy.Unlock()
 		return nil, err
 	}
 	s.mu.Lock()
-	keep := s.state.Items[:0]
+	keep := make([]Item, 0, len(s.state.Items))
 	for _, it := range s.state.Items {
 		if it.Kind != r.Kind || it.ID != r.ID || it.Agent != r.Agent {
 			keep = append(keep, it)
@@ -212,6 +228,7 @@ func (s *Service) Update(ctx context.Context, r UpdateRequest) (any, error) {
 	}
 	s.state.Items = keep
 	s.mu.Unlock()
+	s.busy.Unlock()
 	s.publish()
 	return out, nil
 }

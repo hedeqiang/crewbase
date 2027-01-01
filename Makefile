@@ -1,7 +1,7 @@
 # Build this module independently of unrelated parent workspaces.
 export GOWORK ?= off
 
-.PHONY: build test vet vet-native fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
+.PHONY: build test vet vet-native fmt fmt-check check check-web check-all web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
 apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml apps/web/.pnpmfile.cjs apps/web/.npmrc
 	cd apps/web && pnpm install --frozen-lockfile
@@ -37,6 +37,18 @@ fmt-check:
 	@out=$$(gofmt -l $(GOFILES)) || exit 1; if [ -n "$$out" ]; then echo "needs gofmt:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# Read-only web checks aligned with CI: always runs pure-Node CSS token and
+# i18n checks, plus typecheck/lint/unit tests when node_modules is installed.
+check-web:
+	cd apps/web && node scripts/check-css-tokens.mjs && node --experimental-strip-types scripts/check-i18n.mjs
+	@if [ -d apps/web/node_modules ]; then \
+		cd apps/web && pnpm typecheck && pnpm lint && pnpm test; \
+	else \
+		echo "apps/web/node_modules not installed; skipping typecheck, lint, and web tests"; \
+	fi
+
+check-all: check check-web
 
 web: apps/web/node_modules/.modules.yaml
 	cd apps/web && pnpm build

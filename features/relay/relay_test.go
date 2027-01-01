@@ -232,3 +232,66 @@ func TestRelayRefusesImpostorsAndGarbage(t *testing.T) {
 func relayKey(b64 string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(b64)
 }
+
+func TestRelayServerCloseTerminatesActiveLinks(t *testing.T) {
+	rs := relay.NewServer(relay.ServerConfig{})
+	srv := httptest.NewServer(rs.Handler())
+	defer srv.Close()
+
+	id, err := relay.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := relay.NewHost(id, srv.URL, http.NotFoundHandler(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hctx, hcancel := context.WithCancel(context.Background())
+	defer hcancel()
+	go h.Run(hctx)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for !rs.Online(id.HostID()) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !rs.Online(id.HostID()) {
+		t.Fatal("host did not come online")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cl, err := relay.Connect(ctx, srv.URL, id.HostID(), id.Public())
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	defer cl.Close()
+
+	// Closing the relay server must actively drop active host and client connections
+	// and reject new ones.
+	if err := rs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Idempotent second Close.
+	if err := rs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rs.Online(id.HostID()) {
+		t.Fatal("host still marked online after Server.Close()")
+	}
+
+	// Client call must fail promptly after server close.
+	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer ccancel()
+	if _, err := cl.Do(cctx, "GET", "/api/health", nil, nil); err == nil {
+		t.Fatal("client request succeeded after relay Server.Close()")
+	}
+
+	// New connections are refused with 503.
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/client?host=" + id.HostID()
+	if c, resp, err := websocket.Dial(cctx, wsURL, nil); err == nil {
+		c.CloseNow()
+		t.Fatal("new client connection accepted after Server.Close()")
+	} else if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("new client after Close: resp=%v err=%v, want 503", resp, err)
+	}
+}

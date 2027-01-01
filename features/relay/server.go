@@ -33,13 +33,19 @@ type ServerConfig struct {
 	NoHooks bool
 }
 
+const (
+	relayWriteTimeout = 30 * time.Second
+	relayAuthTimeout  = 10 * time.Second
+)
+
 // Server forwards frames between hosts and their devices. It keeps no
 // state beyond the open connections and never decrypts anything.
 type Server struct {
 	cfg ServerConfig
 
-	mu    sync.Mutex
-	hosts map[string]*hostConn
+	mu     sync.Mutex
+	closed bool
+	hosts  map[string]*hostConn
 
 	hookOnce sync.Once
 	hk       *hookState
@@ -62,7 +68,39 @@ type hostConn struct {
 }
 
 func (h *hostConn) write(ctx context.Context, b []byte) error {
-	return h.c.Write(ctx, websocket.MessageBinary, b)
+	wctx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
+	defer cancel()
+	return h.c.Write(wctx, websocket.MessageBinary, b)
+}
+
+// Close shuts down all active host and client WebSocket connections and
+// prevents new connections from registering. Safe to call more than once.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	hosts := make([]*hostConn, 0, len(s.hosts))
+	for _, h := range s.hosts {
+		hosts = append(hosts, h)
+	}
+	s.hosts = map[string]*hostConn{}
+	s.mu.Unlock()
+
+	for _, h := range hosts {
+		h.cancel()
+		h.mu.Lock()
+		for _, cc := range h.clients {
+			cc.cancel()
+			_ = cc.c.Close(websocket.StatusGoingAway, "relay shutting down")
+		}
+		h.mu.Unlock()
+		_ = h.c.Close(websocket.StatusGoingAway, "relay shutting down")
+		s.dropHostHooks(h)
+	}
+	return nil
 }
 
 // NewServer makes a relay server.
@@ -122,6 +160,13 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn
 }
 
 func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		http.Error(w, "relay shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	pub, err := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("pub"))
 	if err != nil || len(pub) != 65 {
 		http.Error(w, "pub must be a base64url P-256 public key", http.StatusBadRequest)
@@ -151,6 +196,11 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 	id := HostIDOf(pub)
 	h := &hostConn{id: id, c: c, ctx: ctx, cancel: cancel, clients: map[uint32]*clientConn{}}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		c.Close(websocket.StatusGoingAway, "relay shutting down")
+		return
+	}
 	if len(s.hosts) >= s.cfg.MaxHosts && s.hosts[id] == nil {
 		s.mu.Unlock()
 		_ = writeJSON(ctx, c, authMsg{Error: "relay is full"})
@@ -231,8 +281,13 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("host")
 	s.mu.Lock()
+	closed := s.closed
 	h := s.hosts[id]
 	s.mu.Unlock()
+	if closed {
+		http.Error(w, "relay shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	c, err := s.accept(w, r)
 	if err != nil {
 		return
@@ -281,7 +336,7 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	if err := h.c.Write(ctx, websocket.MessageBinary, EncodeFrame(FrameOpen, sid, nil)); err != nil {
+	if err := h.write(ctx, EncodeFrame(FrameOpen, sid, nil)); err != nil {
 		return
 	}
 	go keepalive(ctx, c)
@@ -293,7 +348,7 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		if typ != websocket.MessageBinary {
 			continue
 		}
-		if err := h.c.Write(ctx, websocket.MessageBinary, EncodeFrame(FrameData, sid, b)); err != nil {
+		if err := h.write(ctx, EncodeFrame(FrameData, sid, b)); err != nil {
 			return
 		}
 	}
@@ -324,7 +379,9 @@ func writeJSON(ctx context.Context, c *websocket.Conn, v any) error {
 	if err != nil {
 		return err
 	}
-	return c.Write(ctx, websocket.MessageText, b)
+	wctx, cancel := context.WithTimeout(ctx, relayAuthTimeout)
+	defer cancel()
+	return c.Write(wctx, websocket.MessageText, b)
 }
 
 func readJSON(ctx context.Context, c *websocket.Conn, v any) error {
