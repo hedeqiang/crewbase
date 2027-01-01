@@ -70,7 +70,7 @@ var Plugin = kernel.Register(kernel.Spec{
 // API is the message API the transport uses (faked in tests).
 type API interface {
 	Create(ctx context.Context, chat, msgType, content string) (string, error)
-	Reply(ctx context.Context, msgID, msgType, content string) (string, error)
+	Reply(ctx context.Context, msgID, msgType, content string, replyInThread bool) (messageID, threadID string, err error)
 	Patch(ctx context.Context, msgID, content string) error
 }
 
@@ -84,8 +84,9 @@ type Transport struct {
 	g   *im.Gateway
 	cfg Config
 
-	mu  sync.Mutex
-	api API
+	mu        sync.Mutex
+	api       API
+	chatTypes map[string]string
 }
 
 // New creates the transport.
@@ -107,6 +108,42 @@ func (t *Transport) client() (API, error) {
 	return t.api, nil
 }
 
+func (t *Transport) rememberChatType(chatID, chatType string) {
+	if chatID == "" || chatType == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.chatTypes == nil {
+		t.chatTypes = make(map[string]string)
+	}
+	if len(t.chatTypes) > 1024 {
+		clear(t.chatTypes)
+	}
+	t.chatTypes[chatID] = chatType
+}
+
+// shouldReplyInThread reports whether a Feishu reply should set
+// reply_in_thread=true. Group chats reply in threads; one-to-one (p2p) chats
+// use standard replies to avoid platform rejection and keep DMs linear.
+func (t *Transport) shouldReplyInThread(ctx context.Context, chat string, explicitPrivate bool) bool {
+	if explicitPrivate {
+		return false
+	}
+	if private, ok := im.PrivateChat(ctx); ok {
+		return !private
+	}
+	if chat != "" {
+		t.mu.Lock()
+		chatType := t.chatTypes[chat]
+		t.mu.Unlock()
+		if chatType == "p2p" {
+			return false
+		}
+	}
+	return true
+}
+
 func (t *Transport) domain() string {
 	if t.cfg.Domain != "" {
 		return strings.TrimRight(t.cfg.Domain, "/")
@@ -126,6 +163,9 @@ func (t *Transport) Run(ctx context.Context, ev im.Events) error {
 
 	d := dispatcher.NewEventDispatcher("", "").
 		OnP2MessageReceiveV1(func(_ context.Context, e *larkim.P2MessageReceiveV1) error {
+			if e != nil && e.Event != nil && e.Event.Message != nil {
+				t.rememberChatType(str(e.Event.Message.ChatId), str(e.Event.Message.ChatType))
+			}
 			if in, ok := Inbound(e); ok {
 				t.g.DispatchMessage(ev, in)
 			}
@@ -253,9 +293,13 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 			text = strings.ReplaceAll(text, key, "@"+str(mn.Name))
 		}
 	}
-	thread := str(m.ParentId)
+	thread := str(m.RootId)
 	if thread == "" {
-		thread = str(m.RootId)
+		thread = str(m.ParentId)
+	}
+	hasReplyRef := thread != ""
+	if thread == "" {
+		thread = str(m.ThreadId)
 	}
 	return im.Inbound{
 		User:        im.User{ID: str(s.SenderId.OpenId)},
@@ -263,7 +307,7 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 		MessageID:   str(m.MessageId),
 		Thread:      thread,
 		Text:        strings.TrimSpace(text),
-		Direct:      direct || thread != "",
+		Direct:      direct || hasReplyRef,
 		Private:     str(m.ChatType) == "p2p",
 		Attachments: atts,
 	}, true
@@ -369,20 +413,25 @@ func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 		api = sdk
 	}
 	reply := m.ReplyTo
-	if reply == "" {
+	if reply == "" && !strings.HasPrefix(m.Thread, "omt_") {
 		reply = m.Thread
 	}
 	msgType, content := messageContent(m)
 	var id string
+	thread := m.Thread
 	if reply != "" {
-		id, err = api.Reply(ctx, reply, msgType, content)
+		var replyThread string
+		id, replyThread, err = api.Reply(ctx, reply, msgType, content, t.shouldReplyInThread(ctx, m.Chat, m.Private))
+		if replyThread != "" {
+			thread = replyThread
+		}
 	} else {
 		id, err = api.Create(ctx, m.Chat, msgType, content)
 	}
 	if err != nil {
 		return im.Ref{}, err
 	}
-	return im.Ref{Chat: m.Chat, ID: id, Thread: m.Thread}, nil
+	return im.Ref{Chat: m.Chat, ID: id, Thread: thread}, nil
 }
 
 // Edit implements im.Transport.
@@ -464,22 +513,41 @@ func (a sdkAPI) Create(ctx context.Context, chat, msgType, content string) (stri
 	return *resp.Data.MessageId, nil
 }
 
-func (a sdkAPI) Reply(ctx context.Context, msgID, msgType, content string) (string, error) {
+const (
+	errCodeThreadReplyUnsupported  = 230071 // chat/group does not support reply in thread
+	errCodeAggregatedNoThreadReply = 230072 // aggregated messages do not support reply in thread
+)
+
+func (a sdkAPI) replyOnce(ctx context.Context, msgID, msgType, content string, replyInThread bool) (*larkim.ReplyMessageResp, error) {
 	body := larkim.NewReplyMessageReqBodyBuilder().MsgType(msgType).Content(content)
+	if replyInThread {
+		body.ReplyInThread(true)
+	}
 	if a.uuid != "" {
 		body.Uuid(a.uuid)
 	}
-	resp, err := a.c.Im.Message.Reply(ctx, larkim.NewReplyMessageReqBuilder().MessageId(msgID).Body(body.Build()).Build())
+	return a.c.Im.Message.Reply(ctx, larkim.NewReplyMessageReqBuilder().MessageId(msgID).Body(body.Build()).Build())
+}
+
+func (a sdkAPI) Reply(ctx context.Context, msgID, msgType, content string, replyInThread bool) (string, string, error) {
+	resp, err := a.replyOnce(ctx, msgID, msgType, content, replyInThread)
+	// Explicit rejection means nothing was posted. Fall back once to a plain
+	// reply if the chat (e.g. p2p or thread-disabled group) or an aggregated
+	// message rejects reply_in_thread.
+	if replyInThread && err == nil && resp != nil && !resp.Success() &&
+		(resp.Code == errCodeThreadReplyUnsupported || resp.Code == errCodeAggregatedNoThreadReply) {
+		resp, err = a.replyOnce(ctx, msgID, msgType, content, false)
+	}
 	if err != nil || !resp.Success() {
 		if resp != nil {
-			return "", a.fail("reply message", err, resp.Code, resp.Msg)
+			return "", "", a.fail("reply message", err, resp.Code, resp.Msg)
 		}
-		return "", a.fail("reply message", err, 0, "")
+		return "", "", a.fail("reply message", err, 0, "")
 	}
 	if resp.Data == nil || strings.TrimSpace(str(resp.Data.MessageId)) == "" {
-		return "", errors.New("feishu reply message: missing message ID")
+		return "", "", errors.New("feishu reply message: missing message ID")
 	}
-	return *resp.Data.MessageId, nil
+	return *resp.Data.MessageId, strings.TrimSpace(str(resp.Data.ThreadId)), nil
 }
 
 func (a sdkAPI) Patch(ctx context.Context, msgID, content string) error {

@@ -38,6 +38,7 @@ type delivery struct {
 	AutoBrief                                          bool         `json:"autoBrief,omitempty"`
 	PrimaryGroup                                       bool         `json:"primaryGroup,omitempty"`
 	PrimarySender                                      string       `json:"primarySender,omitempty"`
+	Private                                            bool         `json:"private,omitempty"`
 	Reason                                             string       `json:"reason,omitempty"`
 	Unsent                                             bool         `json:"unsent,omitempty"`
 	Brief                                              *brief.Scope `json:"brief,omitempty"`
@@ -174,7 +175,7 @@ func readDeliveryFile(workspace, path string) ([]byte, error) {
 }
 
 func (g *Gateway) newDelivery(b *binding, reply string, parts []string) delivery {
-	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.threadFor(reply), ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
+	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.threadFor(reply), ReplyTo: reply, Binding: b.id, Session: b.session, Private: b.private, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
 }
 
 // Primary replies are text-only. Revalidate the original sender even on
@@ -418,8 +419,9 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		}
 		return nil
 	}
+	private := j.Private || b.private
 	for len(j.Parts) > 0 {
-		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
+		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Private: private, Agent: a.Spec().Name, Body: j.Parts[0]}
 		if j.Brief != nil {
 			m.Report = true
 			m.RequestID = j.ID
@@ -449,7 +451,7 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 				}
 				g.recordRun(*j.Brief, "delivered")
 			}
-			g.bind(b, b.chat, ref.ID)
+			g.bind(b, b.chat, ref.ID, ref.Thread)
 		}
 		j.Parts = j.Parts[1:]
 		if err := g.checkpoint(j); err != nil {
@@ -476,12 +478,12 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 			}
 			writeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			return mt.SendAttachment(writeCtx, j.Chat, j.ReplyTo, att)
+			return mt.SendAttachment(WithPrivateChat(writeCtx, private), j.Chat, j.ReplyTo, att)
 		})
 		if err != nil {
 			return err
 		}
-		g.bind(b, b.chat, ref.ID)
+		g.bind(b, b.chat, ref.ID, ref.Thread)
 		j.Files = j.Files[1:]
 		if err := g.checkpoint(j); err != nil {
 			return err

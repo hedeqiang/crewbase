@@ -115,7 +115,7 @@ func (g *Gateway) handlePair(ctx context.Context, in Inbound) bool {
 			}
 			paired = p.Pair(g.dmKey(p.Assistant(), in.Chat, in.User.ID), g.name, code)
 		}
-		reply := Message{Chat: in.Chat, Thread: in.Thread, ReplyTo: in.MessageID, Body: "配对码无效或已过期，请在桌面确认机器人并重新生成。"}
+		reply := Message{Chat: in.Chat, Thread: in.Thread, ReplyTo: in.MessageID, Private: in.Private, Body: "配对码无效或已过期，请在桌面确认机器人并重新生成。"}
 		if paired {
 			reply.Body = "已连接主助理。此私聊将使用主人的个人记忆，可在桌面解除连接。"
 		}

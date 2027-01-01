@@ -85,6 +85,7 @@ type Message struct {
 	// Feishu); transports fall back to Thread when it is empty.
 	Thread      string
 	ReplyTo     string
+	Private     bool // one-to-one chat; transports avoid group-only thread APIs
 	Title       string
 	Body        string
 	Report      bool   // a published brief or report, independent of its text formatting
@@ -202,6 +203,21 @@ type Transport interface {
 type MediaTransport interface {
 	Download(ctx context.Context, messageID string, att Attachment) ([]byte, string, error)
 	SendAttachment(ctx context.Context, chat, replyTo string, att Attachment) (Ref, error)
+}
+
+type privateChatCtxKey struct{}
+
+// WithPrivateChat annotates ctx with whether the target IM chat is a one-to-one
+// direct message, allowing MediaTransport.SendAttachment to choose the right
+// reply semantics without changing its signature.
+func WithPrivateChat(ctx context.Context, private bool) context.Context {
+	return context.WithValue(ctx, privateChatCtxKey{}, private)
+}
+
+// PrivateChat reports the private-chat annotation set by WithPrivateChat.
+func PrivateChat(ctx context.Context) (private, ok bool) {
+	v, ok := ctx.Value(privateChatCtxKey{}).(bool)
+	return v, ok
 }
 
 // StreamingTransport is an optional Transport marker indicating that Edit can
@@ -389,7 +405,8 @@ type binding struct {
 	listen   string // listened-in message id: its thread is bound only once the agent replies
 	// dm: the one conversation of a user with an agent in a direct chat.
 	// Each reply goes under the message it answers, not the first DM.
-	dm bool
+	dm      bool
+	private bool // one-to-one chat, even when replying to a specific message in DM
 	// keys: the thread keys routed here, oldest first (guarded by Gateway.mu)
 	keys []threadKey
 	// inflight: inputs queued from here whose turn has not ended, by when
@@ -506,6 +523,7 @@ type savedBinding struct {
 	Msgs     []string  `json:"msgs"`
 	Listen   string    `json:"listen,omitempty"`
 	DM       bool      `json:"dm,omitempty"`
+	Private  bool      `json:"private,omitempty"`
 }
 
 func (g *Gateway) statePath() string {
@@ -538,7 +556,7 @@ func (g *Gateway) loadBindings() {
 		return
 	}
 	for _, x := range list {
-		bd := &binding{owner: x.Owner, id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen, dm: x.DM}
+		bd := &binding{owner: x.Owner, id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen, dm: x.DM, private: x.Private || x.DM}
 		g.restoreReceipts(bd, x.Receipts)
 		g.byID[bd.id] = bd
 		g.order = append(g.order, bd.id)
@@ -548,6 +566,14 @@ func (g *Gateway) loadBindings() {
 			bd.keys = append(bd.keys, k)
 			if strings.HasPrefix(m, "dm:") {
 				bd.dm = true // saved before the flag existed
+				bd.private = true
+			}
+		}
+		if !bd.private && bd.session != "" {
+			if st, ok := kernel.Lookup[*session.Store](g.c, session.ServiceKey); ok {
+				if meta, err := st.Meta(bd.session); err == nil && meta.IMChatType == "private" {
+					bd.private = true
+				}
 			}
 		}
 		bd.trimKeysLocked(g.bindings)
@@ -605,7 +631,7 @@ func (g *Gateway) saveBindings() error {
 				msgs = append(msgs, k.message)
 			}
 		}
-		list = append(list, savedBinding{Owner: b.owner, ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs, Listen: b.listen, DM: b.dm, Receipts: slices.Clone(b.receipts)})
+		list = append(list, savedBinding{Owner: b.owner, ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs, Listen: b.listen, DM: b.dm, Private: b.private, Receipts: slices.Clone(b.receipts)})
 	}
 	g.mu.Unlock()
 	data, err := json.Marshal(list)
@@ -1151,6 +1177,16 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	}()
 
 	card := ApprovalCard(req, g.agentName(req.Agent), tok)
+	if r, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey); ok {
+		if ss, err := r.Sessions().Get(req.Session); err == nil && ss.Meta().Kind == "im" {
+			if b, msgID := g.originReview(ss, req.Agent, req.OriginInput); b != nil {
+				card.Chat = b.chat
+				card.Thread = b.threadFor(msgID)
+				card.ReplyTo = msgID
+				card.Private = b.private
+			}
+		}
+	}
 	ref, err := g.postReview(ctx, req, card)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -1437,7 +1473,7 @@ func (g *Gateway) markInflightLocked(b *binding, id string) {
 func (b *binding) trimKeysLocked(m map[threadKey]*binding) {
 	for len(b.keys) > maxBindingKeys {
 		i := slices.IndexFunc(b.keys, func(k threadKey) bool {
-			return k.message != b.anchor && !strings.HasPrefix(k.message, "dm:")
+			return k.message != b.anchor && !strings.HasPrefix(k.message, "dm:") && !strings.HasPrefix(k.message, "omt_")
 		})
 		if i < 0 {
 			return
@@ -1650,7 +1686,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.refuse(ctx, in)
 		return
 	}
-	reply := Message{Chat: in.Chat, Thread: in.Thread, ReplyTo: in.MessageID}
+	reply := Message{Chat: in.Chat, Thread: in.Thread, ReplyTo: in.MessageID, Private: in.Private}
 	if reply.Thread == "" {
 		reply.Thread = in.MessageID
 	}
@@ -1787,7 +1823,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if ref, err := g.Post(cctx, reply); err == nil {
-			g.bind(b, in.Chat, ref.ID)
+			g.bind(b, in.Chat, ref.ID, ref.Thread)
 			if streaming {
 				g.registerStreamCard(id, b, a.Spec().Name, ref, reply.Thread)
 			}
@@ -1854,7 +1890,7 @@ func (g *Gateway) refuse(ctx context.Context, in Inbound) {
 	if th == "" {
 		th = in.MessageID
 	}
-	g.postLog(ctx, Message{Chat: in.Chat, Thread: th, ReplyTo: in.MessageID,
+	g.postLog(ctx, Message{Chat: in.Chat, Thread: th, ReplyTo: in.MessageID, Private: in.Private,
 		Body: "抱歉，你还没有被授权使用这个 Crewbase 机器人。请让管理员把你的用户 ID（" + in.User.ID + "）加到 allowUsers。"})
 }
 
