@@ -190,7 +190,6 @@ func applyPersonalChange(f *personalFile, x personalChange, now time.Time) error
 	case "pause", "resume":
 		f.Paused = x.Action == "pause"
 	case "clear":
-		f.Procedures = nil
 		f.Items = []personalItem{}
 	case "edit", "forget", "done", "snooze":
 		i := slices.IndexFunc(f.Items, func(it personalItem) bool { return it.ID == x.ID })

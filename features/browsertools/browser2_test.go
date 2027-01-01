@@ -602,3 +602,41 @@ func TestBrowserStreamOriginAndWriteAuth(t *testing.T) {
 		t.Fatalf("expected controller click input, got %+v", mb.input)
 	}
 }
+
+func TestBrowserGuidanceInToolDescriptionNotGlobalPrompt(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, l := range []kernel.Spec{prompt.Plugin, tools.Plugin} {
+		if _, err := h.Load(l, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.Load(kernel.Spec{
+		Name: "mock-browser",
+		Apply: func(c *kernel.Context) error {
+			return c.Provide(browser.ServiceKey, browser.Browser(&mockVisualBrowser{}))
+		},
+	}, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pa := kernel.Use[*prompt.Assembler](h.Root(), prompt.ServiceKey)
+	if got := pa.Assemble("any-agent"); strings.Contains(got, "Built-in Browser") || strings.Contains(got, "browser_open") {
+		t.Fatalf("browser guidance must not be unconditionally injected into system prompt: %q", got)
+	}
+	reg := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
+	openTool, ok := reg.Get("any-agent", ToolOpen)
+	if !ok {
+		t.Fatal("browser_open missing")
+	}
+	if openTool.Load != tools.LoadDeferred || openTool.Group != "browser" {
+		t.Fatalf("browser_open: load=%q group=%q, want deferred/browser", openTool.Load, openTool.Group)
+	}
+	for _, want := range []string{"browser_screenshot", "browser_act_batch", "Diagnostics", "browser_task"} {
+		if !strings.Contains(openTool.Description, want) {
+			t.Fatalf("browser_open description missing %q: %q", want, openTool.Description)
+		}
+	}
+}

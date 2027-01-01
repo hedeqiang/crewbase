@@ -481,13 +481,8 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 		MaxTokens: int64(maxTokens),
 		Messages:  a.mapMessages(req.Messages),
 	}
-	if req.System != "" {
-		sb := sdk.TextBlockParam{Text: req.System}
-		if a.cache {
-			sb.CacheControl = sdk.NewCacheControlEphemeralParam()
-		}
-		p.System = []sdk.TextBlockParam{sb}
-	}
+	sysBlocks, stableIdx := buildSystemBlocks(req)
+	p.System = sysBlocks
 	searching := false
 	for _, t := range req.Tools {
 		if t.Deferred && !searching {
@@ -520,9 +515,17 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 		p.Tools = append(p.Tools, sdk.ToolUnionParam{OfTool: &tp})
 	}
 	if a.cache {
-		// system is one breakpoint; tools and history make three (≤ MaxCacheBreakpoints)
-		placeToolBreakpoint(p.Tools)
-		placeMessageBreakpoint(p.Messages)
+		// Prefix order: tools → system → messages. Reserve tools (≤1) and
+		// history (≤1) first so system gets the remaining budget (up to 2)
+		// and total breakpoints never exceed MaxCacheBreakpoints (4).
+		used := 0
+		if placeToolBreakpoint(p.Tools) {
+			used++
+		}
+		if placeMessageBreakpoint(p.Messages) {
+			used++
+		}
+		placeSystemBreakpoints(p.System, stableIdx, MaxCacheBreakpoints-used)
 	}
 	if ct := a.computerTool(req, model); ct != nil {
 		p.Tools = append(p.Tools, *ct)

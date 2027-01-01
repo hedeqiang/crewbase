@@ -981,7 +981,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return a.ProjectInstructionsPrompt()
 		}})
-		pa.Register(c, &prompt.Fragment{Name: "agent-memory", Order: 20, Render: func(id string) string {
+		pa.Register(c, &prompt.Fragment{Name: "agent-memory", Order: 100, Render: func(id string) string {
 			a, ok := r.Get(id)
 			if !ok || a.IsChat() {
 				return ""

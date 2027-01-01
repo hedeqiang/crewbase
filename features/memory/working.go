@@ -479,6 +479,8 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 	}
 	reg.Register(c, &tools.Tool{
 		Name:                "task_progress",
+		Load:                tools.LoadDeferred,
+		Group:               "progress",
 		ExcludeSessionKinds: []string{"im"},
 		Description: "Write the progress file of a task you are working on across turns or days: where it stands, what is done, what is next, open questions. " +
 			"It replaces the previous text. Set done=true when the task is finished (the file is archived). " +
@@ -515,6 +517,8 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 	})
 	reg.Register(c, &tools.Tool{
 		Name:                "task_progress_read",
+		Load:                tools.LoadDeferred,
+		Group:               "progress",
 		ExcludeSessionKinds: []string{"im"},
 		Description:         "Read the progress file of one of your tasks in progress (listed in your instructions).",
 		Category:            tools.CategoryRead,
@@ -572,7 +576,7 @@ var WorkingPlugin = kernel.Register(kernel.Spec{
 	Apply: func(c *kernel.Context) error {
 		w := &Working{agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), now: time.Now}
 		agentloop.TurnEnded.Listen(c, w.recordTold)
-		kernel.Use[*prompt.Assembler](c, prompt.ServiceKey).Register(c, &prompt.Fragment{Name: "working-memory", Order: 22, Render: w.render})
+		kernel.Use[*prompt.Assembler](c, prompt.ServiceKey).Register(c, &prompt.Fragment{Name: "working-memory", Order: 102, Render: w.render})
 		w.registerTools(c, kernel.Use[*tools.Registry](c, tools.ServiceKey))
 		return c.Provide(WorkingKey, w)
 	},

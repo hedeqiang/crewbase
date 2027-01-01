@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -207,6 +209,22 @@ func TestTeamShared(t *testing.T) {
 		t.Fatalf("team_memory_add: %s", exe.Result.Content)
 	}
 	pa := kernel.Use[*prompt.Assembler](e.h.Root(), prompt.ServiceKey)
+	pa.Register(e.h.Root(), prompt.Static("context-compaction", 90, "static compaction"))
+	if err := os.WriteFile(filepath.Join(ops.Home(), "MEMORY.md"), []byte("# Memory\n- agent personal note\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secs := pa.Sections(ops.ID())
+	idx := func(name string) int {
+		for i, s := range secs {
+			if s.Name == name {
+				return i
+			}
+		}
+		return -1
+	}
+	if cc, am, tm := idx("context-compaction"), idx("agent-memory"), idx("team-memory"); !(cc >= 0 && cc < am && am < tm) {
+		t.Fatalf("expected context-compaction < agent-memory < team-memory, got cc=%d am=%d tm=%d", cc, am, tm)
+	}
 	mine := pa.Assemble(ops.ID())
 	if !strings.Contains(mine, "prices include VAT") || !strings.Contains(mine, "orders ship on Mondays") {
 		t.Fatalf("team memory not in the team agent's prompt:\n%s", mine)

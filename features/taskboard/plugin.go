@@ -195,6 +195,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			}})
 		reg.Register(c, &tools.Tool{
 			Name:        "task_list",
+			Load:        tools.LoadDeferred,
+			Group:       "taskboard",
 			Category:    tools.CategoryRead,
 			Description: "Show the team task board shared by this conversation and its sub-agents: tasks, owners, dependencies (a DAG), what is ready to start, and write scopes.",
 			Params:      tools.Schema(map[string]any{}),
@@ -211,6 +213,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			}})
 		reg.Register(c, &tools.Tool{
 			Name:     "task_add",
+			Load:     tools.LoadDeferred,
+			Group:    "taskboard",
 			Category: tools.CategoryWrite,
 			Description: "Add a task to the shared board. Give it one owner (an agent id, member:<id> for a person, or leave empty), " +
 				"the ids of tasks it depends on, and optionally the paths it will write (scope). Dependencies may not form a cycle.",
@@ -238,6 +242,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			}})
 		reg.Register(c, &tools.Tool{
 			Name:     "task_update",
+			Load:     tools.LoadDeferred,
+			Group:    "taskboard",
 			Category: tools.CategoryWrite,
 			Description: "Update a task on the shared board: status (todo, doing, blocked with a note, done), note, deps, scope, or take an " +
 				"unassigned task (owner = your id) / hand yours back (owner = \"\"). You can only change tasks you own or unassigned ones; " +

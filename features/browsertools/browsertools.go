@@ -26,7 +26,6 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
-	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/internal/textutil"
@@ -583,7 +582,7 @@ func (t *bt) tools() []*tools.Tool {
 	refProp := map[string]any{"type": "integer", "description": "element number [n] from the latest browser_snapshot"}
 	return []*tools.Tool{
 		{Name: ToolOpen, Category: tools.CategoryRead,
-			Description: "Open a web page in your own browser (it keeps your logins) and return a text snapshot with numbered interactive elements.",
+			Description: "Open a web page in your own browser (it keeps your logins) and return a text snapshot with numbered interactive controls. Use browser_screenshot only for missing visual evidence. Batch known form fills and clicks in browser_act_batch up to the next page change or decision. Check the returned page and Diagnostics before claiming success. For long workflows consider browser_task.",
 			Params:      tools.Schema(map[string]any{"url": tools.Prop("string", "http(s) URL")}, "url"),
 			Classify: func(c tools.Call) (string, string) {
 				return "", "open " + textutil.TruncateBytes(c.String("url"), 200)
@@ -628,7 +627,7 @@ func (t *bt) allTools() []*tools.Tool {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/browser-tools",
 	Inject:      []string{tools.ServiceKey, browser.ServiceKey},
-	Optional:    []string{agent.ServiceKey, notify.ServiceKey, approval.ServiceKey, credentials.ServiceKey, subagent.ServiceKey, prompt.ServiceKey},
+	Optional:    []string{agent.ServiceKey, notify.ServiceKey, approval.ServiceKey, credentials.ServiceKey, subagent.ServiceKey},
 	Description: "Browser Use 2.0 tools: DOM snapshots + vision screenshots + batch actions + multi-tab + console/network diagnostics + dynamic actuation rules + browser subagent.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
@@ -662,15 +661,6 @@ var Plugin = kernel.Register(kernel.Spec{
 		for _, tool := range t.allTools() {
 			tool.Load, tool.Group = tools.LoadDeferred, "browser"
 			reg.Register(c, tool)
-		}
-		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
-			pa.Register(c, &prompt.Fragment{
-				Name:  "browser",
-				Order: 14,
-				Render: func(string) string {
-					return "Built-in Browser: browser_open returns numbered controls. Use browser_screenshot only for missing visual evidence. Batch known form fills and clicks in browser_act_batch up to the next page change or decision. Check the returned page and Diagnostics before claiming success. For long workflows consider browser_task."
-				},
-			})
 		}
 		return nil
 	},

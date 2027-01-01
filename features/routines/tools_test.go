@@ -203,6 +203,9 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := kernel.Use[*tools.Registry](r, tools.ServiceKey)
+	if tl, ok := reg.Get(kai.ID(), routines.ToolCreate); !ok || tl.Load != tools.LoadDeferred || tl.Group != "routines" {
+		t.Fatalf("routine_create: %+v, want deferred/routines", tl)
+	}
 	for _, name := range []string{routines.ToolList, routines.ToolUpdate, routines.ToolCancel} {
 		b, _ := json.Marshal(map[string]any{"id": id, "enabled": false})
 		ex := reg.Run(t.Context(), r, tools.Call{Session: other, ID: session.NewID("call"), Name: name, Agent: kai.ID(), Args: b})

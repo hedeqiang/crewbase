@@ -177,7 +177,7 @@ func (s *Service) tokens() map[string]int {
 // installShared registers the team memory fragment and tool.
 func (s *Service) installShared(c *kernel.Context) {
 	if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
-		pa.Register(c, &prompt.Fragment{Name: "team-memory", Order: 21, Render: s.TeamMemoryPrompt})
+		pa.Register(c, &prompt.Fragment{Name: "team-memory", Order: 101, Render: s.TeamMemoryPrompt})
 	}
 	if tr, ok := kernel.Lookup[*tools.Registry](c, tools.ServiceKey); ok {
 		tr.Register(c, s.memoryTool())

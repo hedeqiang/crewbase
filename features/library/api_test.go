@@ -273,3 +273,14 @@ func TestSearchWithNoHitsAnswersAnEmptyList(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryToolsAreDeferred(t *testing.T) {
+	_, _, h := start(t)
+	reg := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
+	for _, name := range []string{"library_search", "library_read", "library_save"} {
+		tl, ok := reg.Get("any", name)
+		if !ok || tl.Load != tools.LoadDeferred || tl.Group != "library" {
+			t.Fatalf("%s: load=%q group=%q, want deferred/library", name, tl.Load, tl.Group)
+		}
+	}
+}

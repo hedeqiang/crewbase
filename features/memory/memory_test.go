@@ -377,4 +377,10 @@ func TestIMHistoryIsLocalToConversation(t *testing.T) {
 			t.Errorf("%s should be unavailable outside this conversation", name)
 		}
 	}
+	if tl, ok := e.tools.Get(a.ID(), "memory_search"); !ok || tl.Load != tools.LoadDeferred || tl.Group != "memory" {
+		t.Fatalf("memory_search: %+v, want deferred/memory", tl)
+	}
+	if tl, ok := e.tools.Get(a.ID(), "memory_add"); !ok || tl.Deferred() {
+		t.Fatalf("memory_add should stay core: %+v", tl)
+	}
 }

@@ -184,6 +184,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 	}
 	reg.Register(c, &tools.Tool{
 		Name: ToolCreate,
+		Load: tools.LoadDeferred,
 		Description: "Set up a routine: a task you run again and again on a schedule, in its own conversation (e.g. \"every morning at 8 " +
 			"check the competitors' pricing pages\", \"every Friday 17:00 write the weekly report\"). Use it when the person asks for something " +
 			"recurring. The person confirms it before it is saved. For a one-time check later, use followup_set instead. " +
