@@ -7,20 +7,125 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/netproxy"
 )
 
-func esHTTPClient(conn ResolvedConn) *http.Client {
-	tr := &http.Transport{
-		TLSClientConfig: makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
+const (
+	esDialTimeout         = 10 * time.Second
+	esTLSHandshakeTimeout = 10 * time.Second
+	esIdleConnTimeout     = 90 * time.Second
+	esMaxIdleConnsPerHost = 4
+)
+
+type esClientEntry struct {
+	client *http.Client
+	key    string
+}
+
+// esClientCache keeps one *http.Client per Elasticsearch/OpenSearch data source
+// so queries reuse keep-alive connections and TLS sessions instead of creating
+// a fresh http.Transport on every request. Entries are keyed by data source ID
+// and replaced whenever TLSMode changes; invalidate and closeAll release idle
+// connections.
+type esClientCache struct {
+	mu      sync.Mutex
+	clients map[string]*esClientEntry
+	closed  bool
+}
+
+func newESClientCache() *esClientCache {
+	return &esClientCache{clients: map[string]*esClientEntry{}}
+}
+
+func esClientKey(conn ResolvedConn) string {
+	return strings.ToLower(strings.TrimSpace(conn.Config.TLSMode))
+}
+
+func newESHTTPClient(conn ResolvedConn) *http.Client {
+	dialer := &net.Dialer{Timeout: esDialTimeout, KeepAlive: 30 * time.Second}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 netproxy.Func,
+			DialContext:           dialer.DialContext,
+			TLSClientConfig:       makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
+			TLSHandshakeTimeout:   esTLSHandshakeTimeout,
+			IdleConnTimeout:       esIdleConnTimeout,
+			MaxIdleConnsPerHost:   esMaxIdleConnsPerHost,
+			ExpectContinueTimeout: time.Second,
+		},
 	}
-	return &http.Client{Timeout: conn.Timeout, Transport: tr}
+}
+
+func (c *esClientCache) acquire(conn ResolvedConn) (*http.Client, func()) {
+	id := conn.Config.ID
+	if c == nil || id == "" {
+		cl := newESHTTPClient(conn)
+		return cl, cl.CloseIdleConnections
+	}
+	key := esClientKey(conn)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		cl := newESHTTPClient(conn)
+		return cl, cl.CloseIdleConnections
+	}
+	var stale *http.Client
+	e := c.clients[id]
+	if e != nil && e.key != key {
+		stale, e = e.client, nil
+	}
+	if e == nil {
+		e = &esClientEntry{client: newESHTTPClient(conn), key: key}
+		c.clients[id] = e
+	}
+	c.mu.Unlock()
+	if stale != nil {
+		stale.CloseIdleConnections()
+	}
+	return e.client, func() {}
+}
+
+func (c *esClientCache) invalidate(id string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	e := c.clients[id]
+	delete(c.clients, id)
+	c.mu.Unlock()
+	if e != nil {
+		e.client.CloseIdleConnections()
+	}
+}
+
+func (c *esClientCache) closeAll() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.closed = true
+	all := c.clients
+	c.clients = map[string]*esClientEntry{}
+	c.mu.Unlock()
+	for _, e := range all {
+		e.client.CloseIdleConnections()
+	}
+}
+
+func (c *esClientCache) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.clients)
 }
 
 func esBaseURL(cfg DataSourceConfig) (string, error) {
@@ -45,10 +150,15 @@ func esBaseURL(cfg DataSourceConfig) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-func esDo(ctx context.Context, conn ResolvedConn, method, path string, body []byte) ([]byte, int, error) {
+func esDo(ctx context.Context, clients *esClientCache, conn ResolvedConn, method, path string, body []byte) ([]byte, int, error) {
 	base, err := esBaseURL(conn.Config)
 	if err != nil {
 		return nil, 0, err
+	}
+	if conn.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, conn.Timeout)
+		defer cancel()
 	}
 	var reader io.Reader
 	if len(body) > 0 {
@@ -64,7 +174,9 @@ func esDo(ctx context.Context, conn ResolvedConn, method, path string, body []by
 	req.Header.Set("Accept", "application/json")
 	applyHTTPAuth(req, conn.Config, conn.Password)
 
-	resp, err := esHTTPClient(conn).Do(req)
+	client, release := clients.acquire(conn)
+	defer release()
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -99,12 +211,12 @@ func applyHTTPAuth(req *http.Request, cfg DataSourceConfig, password string) {
 	}
 }
 
-func testElasticsearch(ctx context.Context, conn ResolvedConn) TestResult {
+func testElasticsearch(ctx context.Context, clients *esClientCache, conn ResolvedConn) TestResult {
 	start := time.Now()
 	tctx, cancel := context.WithTimeout(ctx, minDur(conn.Timeout, 10*time.Second))
 	defer cancel()
 
-	body, code, err := esDo(tctx, conn, "GET", "/", nil)
+	body, code, err := esDo(tctx, clients, conn, "GET", "/", nil)
 	if err != nil {
 		return TestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
 	}
@@ -128,7 +240,7 @@ func testElasticsearch(ctx context.Context, conn ResolvedConn) TestResult {
 	}
 
 	idxCount := 0
-	if catBody, ccode, cerr := esDo(tctx, conn, "GET", "/_cat/indices?format=json&h=index", nil); cerr == nil && ccode < 400 {
+	if catBody, ccode, cerr := esDo(tctx, clients, conn, "GET", "/_cat/indices?format=json&h=index", nil); cerr == nil && ccode < 400 {
 		var rows []struct {
 			Index string `json:"index"`
 		}
@@ -150,11 +262,11 @@ func testElasticsearch(ctx context.Context, conn ResolvedConn) TestResult {
 	}
 }
 
-func syncElasticsearchSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapshot, error) {
+func syncElasticsearchSchema(ctx context.Context, clients *esClientCache, conn ResolvedConn) (*SchemaSnapshot, error) {
 	tctx, cancel := context.WithTimeout(ctx, maxDur(conn.Timeout, 30*time.Second))
 	defer cancel()
 
-	catBody, code, err := esDo(tctx, conn, "GET", "/_cat/indices?format=json&h=index,docs.count,store.size", nil)
+	catBody, code, err := esDo(tctx, clients, conn, "GET", "/_cat/indices?format=json&h=index,docs.count,store.size", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +288,9 @@ func syncElasticsearchSchema(ctx context.Context, conn ResolvedConn) (*SchemaSna
 			continue
 		}
 		rc, _ := strconv.ParseInt(row.DocsCount, 10, 64)
-		cols := fetchESMappingCols(tctx, conn, row.Index)
+		cols := fetchESMappingCols(tctx, clients, conn, row.Index)
 		if CheckTableAccess(row.Index, conn.Config.AllowTables, conn.Config.DenyTables) == nil {
-			sampleESTerms(tctx, conn, row.Index, cols)
+			sampleESTerms(tctx, clients, conn, row.Index, cols)
 		}
 		tables = append(tables, TableSchema{
 			Name:     row.Index,
@@ -197,8 +309,8 @@ func syncElasticsearchSchema(ctx context.Context, conn ResolvedConn) (*SchemaSna
 	}, nil
 }
 
-func fetchESMappingCols(ctx context.Context, conn ResolvedConn, index string) []ColumnSchema {
-	body, code, err := esDo(ctx, conn, "GET", "/"+url.PathEscape(index)+"/_mapping", nil)
+func fetchESMappingCols(ctx context.Context, clients *esClientCache, conn ResolvedConn, index string) []ColumnSchema {
+	body, code, err := esDo(ctx, clients, conn, "GET", "/"+url.PathEscape(index)+"/_mapping", nil)
 	if err != nil || code >= 400 {
 		return nil
 	}
@@ -268,7 +380,7 @@ func flattenESProps(prefix string, props map[string]any, out *[]ColumnSchema) {
 	}
 }
 
-func sampleESTerms(ctx context.Context, conn ResolvedConn, index string, cols []ColumnSchema) {
+func sampleESTerms(ctx context.Context, clients *esClientCache, conn ResolvedConn, index string, cols []ColumnSchema) {
 	budget := 8
 	for i := range cols {
 		if budget <= 0 {
@@ -291,7 +403,7 @@ func sampleESTerms(ctx context.Context, conn ResolvedConn, index string, cols []
 			},
 		}
 		payload, _ := json.Marshal(q)
-		body, code, err := esDo(ctx, conn, "POST", "/"+url.PathEscape(index)+"/_search", payload)
+		body, code, err := esDo(ctx, clients, conn, "POST", "/"+url.PathEscape(index)+"/_search", payload)
 		if err != nil || code >= 400 {
 			continue
 		}
@@ -317,12 +429,12 @@ func sampleESTerms(ctx context.Context, conn ResolvedConn, index string, cols []
 // A name can be an alias or pattern. Recheck all concrete indices when a
 // policy exists, including targets entered manually or changed since listing.
 // Keep the original alias in _search so Elasticsearch still applies its filter.
-func checkESBackingIndices(ctx context.Context, conn ResolvedConn, idx string) error {
+func checkESBackingIndices(ctx context.Context, clients *esClientCache, conn ResolvedConn, idx string) error {
 	cfg := conn.Config
 	if len(cfg.AllowTables)+len(cfg.DenyTables) == 0 {
 		return nil
 	}
-	raw, status, err := esDo(ctx, conn, http.MethodGet, "/"+url.PathEscape(idx)+"/_alias", nil)
+	raw, status, err := esDo(ctx, clients, conn, http.MethodGet, "/"+url.PathEscape(idx)+"/_alias", nil)
 	var resolved map[string]json.RawMessage
 	if err != nil || status != http.StatusOK || json.Unmarshal(raw, &resolved) != nil || len(resolved) == 0 {
 		return errors.New("cannot verify Elasticsearch backing indices for this access policy")
@@ -335,7 +447,7 @@ func checkESBackingIndices(ctx context.Context, conn ResolvedConn, idx string) e
 	return nil
 }
 
-func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
+func queryElasticsearch(ctx context.Context, clients *esClientCache, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
 	maxRows := conn.Config.effectiveMaxRows(req.Limit)
 	idx, cleanBody, err := ValidateESRequest(req.Index, req.Query, maxRows, conn.Config.AllowTables, conn.Config.DenyTables)
 	if err != nil {
@@ -350,16 +462,16 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 	if sec <= 0 {
 		sec = 15
 	}
-	if err := checkESBackingIndices(qctx, conn, idx); err != nil {
+	if err := checkESBackingIndices(qctx, clients, conn, idx); err != nil {
 		return nil, err
 	}
 	endpoint := fmt.Sprintf("/%s/_search?timeout=%ds", url.PathEscape(idx), sec)
-	body, code, err := esDo(qctx, conn, "POST", endpoint, cleanBody)
+	body, code, err := esDo(qctx, clients, conn, "POST", endpoint, cleanBody)
 	if err != nil {
 		return nil, err
 	}
 	if code >= 400 {
-		return nil, esQueryHint(qctx, conn, idx, fmt.Errorf("Elasticsearch HTTP %d: %s", code, compactESError(body)))
+		return nil, esQueryHint(qctx, clients, conn, idx, fmt.Errorf("Elasticsearch HTTP %d: %s", code, compactESError(body)))
 	}
 
 	var parsed map[string]any
@@ -466,7 +578,7 @@ var esFielddataOn = regexp.MustCompile(`(?:fielddata=true on|Fielddata is disabl
 
 // esQueryHint adds the way out to the Elasticsearch errors a model meets
 // most and cannot act on from the message alone. Others pass unchanged.
-func esQueryHint(ctx context.Context, conn ResolvedConn, idx string, err error) error {
+func esQueryHint(ctx context.Context, clients *esClientCache, conn ResolvedConn, idx string, err error) error {
 	msg := err.Error()
 	if strings.Contains(msg, "no such index") {
 		return fmt.Errorf("%w. Index names are exact: list them with ds_list_targets (kind: indices, or aliases) and query one of those", err)
@@ -478,7 +590,7 @@ func esQueryHint(ctx context.Context, conn ResolvedConn, idx string, err error) 
 	// "Please use a keyword field instead" does not say which one. The
 	// mapping does: the text field's keyword subfield, when it has one.
 	field := m[1]
-	for _, c := range fetchESMappingCols(ctx, conn, idx) {
+	for _, c := range fetchESMappingCols(ctx, clients, conn, idx) {
 		if c.Name != field {
 			continue
 		}

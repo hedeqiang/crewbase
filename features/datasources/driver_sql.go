@@ -35,7 +35,7 @@ func openSQLDB(ctx context.Context, conn ResolvedConn) (*sql.DB, string, error) 
 	if err != nil {
 		return nil, "", err
 	}
-	name := map[DriverKind]string{DriverMySQL: "mysql", DriverPostgres: "pgx", DriverSQLite: "sqlite"}[conn.Config.Driver]
+	name := map[DriverKind]string{DriverMySQL: "mysql", DriverPostgres: "pgx", DriverClickHouse: "clickhouse", DriverSQLite: "sqlite"}[conn.Config.Driver]
 	return db, name, nil
 }
 

@@ -84,7 +84,7 @@ func (s *Service) readTargets(ctx context.Context, cfg DataSourceConfig) TargetO
 		out.Names = append(out.Names, name)
 	}
 	switch cfg.Driver {
-	case DriverMySQL, DriverPostgres:
+	case DriverMySQL, DriverPostgres, DriverClickHouse:
 		db, release, err := s.pools.acquire(ctx, conn)
 		if err != nil {
 			return failed
@@ -114,20 +114,8 @@ func (s *Service) readTargets(ctx context.Context, cfg DataSourceConfig) TargetO
 		if rows.Err() != nil {
 			return failed
 		}
-	case DriverClickHouse:
-		res, err := chDoJSON(ctx, s.chs, conn, "SHOW DATABASES")
-		if err != nil {
-			return failed
-		}
-		for _, row := range res.Data {
-			if len(row) == 1 {
-				if name, ok := row[0].(string); ok && validDatabaseName(name) {
-					add(name)
-				}
-			}
-		}
 	case DriverElasticsearch:
-		raw, code, err := esDo(ctx, conn, http.MethodGet, "/_cat/indices?format=json&h=index", nil)
+		raw, code, err := esDo(ctx, s.es, conn, http.MethodGet, "/_cat/indices?format=json&h=index", nil)
 		if code == http.StatusForbidden {
 			return TargetOptions{Issue: "denied"}
 		}

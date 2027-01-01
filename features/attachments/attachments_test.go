@@ -109,6 +109,51 @@ func TestExtractPDF(t *testing.T) {
 	if _, ok, _ := Extract("b.pdf", "application/pdf", []byte("%PDF-1.4 garbage")); ok {
 		t.Fatal("garbage pdf must not extract")
 	}
+
+	// Verify ToUnicode CMap decoding (CJK + Latin) and multi-page formatting.
+	cmap := "/CIDInit /ProcSet findresource begin 12 dict begin begincmap " +
+		"/CMapName /Test def 1 begincodespacerange <0001> <0004> endcodespacerange " +
+		"2 beginbfchar <0001> <4E2D> <0002> <6587> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end"
+	cjkStream := "BT /F1 12 Tf 72 712 Td <00010002> Tj ET"
+	page2Stream := "BT /F2 12 Tf 72 712 Td (Page Two) Tj ET"
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(cjkStream), cjkStream),
+		"<< /Type /Font /Subtype /Type0 /BaseFont /TestCJK /Encoding /Identity-H /ToUnicode 6 0 R /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /TestCJK >>] >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(cmap), cmap),
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F2 9 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(page2Stream), page2Stream),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offs := make([]int, len(objs))
+	for i, o := range objs {
+		offs[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	x := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, o := range offs {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, x)
+
+	got, ok, err = Extract("cjk.pdf", "application/pdf", b.Bytes())
+	if err != nil || !ok || !strings.Contains(got, "中文") || !strings.Contains(got, "第 1 页") || !strings.Contains(got, "Page Two") {
+		t.Fatalf("multipage/CJK pdf = %q ok=%v err=%v", got, ok, err)
+	}
+
+	// Malformed / truncated PDFs must return cleanly without panicking.
+	for _, bad := range [][]byte{
+		{},
+		[]byte("%PDF-1.7\n%%EOF"),
+		[]byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 1 0 R >>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n60\n%%EOF"),
+	} {
+		_, _, _ = Extract("malformed.pdf", "application/pdf", bad)
+	}
 }
 
 func TestMimeOf(t *testing.T) {

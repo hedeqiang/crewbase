@@ -41,6 +41,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
@@ -386,18 +388,18 @@ func (s *Service) Refresh(ctx context.Context) Status {
 		err error
 	}
 	results := make([]res, len(urls))
-	var wg sync.WaitGroup
+	var g errgroup.Group
+	g.SetLimit(4)
 	for i, u := range urls {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		g.Go(func() error {
 			fctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
 			d, err := Fetch(fctx, s.client, u)
 			results[i] = res{d, err}
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	s.mu.Lock()
 	changed := false
 	for i, u := range urls {

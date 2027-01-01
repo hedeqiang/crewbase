@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/hedeqiang/crewbase/core/tools"
 )
@@ -272,13 +273,15 @@ func (r catalogReader) search(ctx context.Context, q schemaRequest) (schemaMatch
 	}
 	// Bound both simultaneous driver calls and their total deadline.
 	data := make([]catalogData, len(keys))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, catalogParallel)
+	var g errgroup.Group
+	g.SetLimit(catalogParallel)
 	for i, k := range keys {
-		sem <- struct{}{}
-		wg.Go(func() { defer func() { <-sem }(); data[i] = r.objects(ctx, k, q.Refresh) })
+		g.Go(func() error {
+			data[i] = r.objects(ctx, k, q.Refresh)
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	terms := tokenizeQuery(q.Query)
 	named := 0 // matches by name, not only by a column
 	for i, k := range keys {
@@ -402,7 +405,7 @@ func (r catalogReader) describe(ctx context.Context, q schemaRequest) ([]TableSc
 				}
 			} else {
 				t.Kind = "index"
-				t.Columns = fetchESMappingCols(ctx, conn, name)
+				t.Columns = fetchESMappingCols(ctx, r.svc.es, conn, name)
 				if len(t.Columns) == 0 {
 					return catalogFailure()
 				}

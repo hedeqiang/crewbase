@@ -35,8 +35,8 @@ type Service struct {
 	recentResults map[string]*QueryResult
 	recentOrder   []string
 
-	pools *sqlPoolCache  // pooled SQL connections per data source
-	chs   *chClientCache // pooled ClickHouse HTTP clients per data source
+	pools *sqlPoolCache  // pooled SQL/ClickHouse connections per data source
+	es    *esClientCache // pooled Elasticsearch/OpenSearch HTTP clients per data source
 }
 
 func NewService(root string, creds *credentials.Service, aud *audit.Service) (*Service, error) {
@@ -56,7 +56,7 @@ func NewService(root string, creds *credentials.Service, aud *audit.Service) (*S
 		schemas:       map[string]*SchemaSnapshot{},
 		recentResults: map[string]*QueryResult{},
 		pools:         newSQLPoolCache(),
-		chs:           newCHClientCache(),
+		es:            newESClientCache(),
 	}
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func NewService(root string, creds *credentials.Service, aud *audit.Service) (*S
 // Close releases pooled data source connections (plugin shutdown).
 func (s *Service) Close() {
 	s.pools.closeAll()
-	s.chs.closeAll()
+	s.es.closeAll()
 }
 
 // SetLarkRunner attaches the optional @crewbase/lark host runner so query results
@@ -523,7 +523,7 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	s.mu.Unlock()
 	// Connection settings, credentials or guardrails may have changed: drop pooled connections.
 	s.pools.invalidate(id)
-	s.chs.invalidate(id)
+	s.es.invalidate(id)
 	if err != nil {
 		return DataSourceView{}, err
 	}
@@ -547,7 +547,7 @@ func (s *Service) Delete(id string) error {
 	err := s.saveLocked()
 	s.mu.Unlock()
 	s.pools.invalidate(id)
-	s.chs.invalidate(id)
+	s.es.invalidate(id)
 	if strings.HasPrefix(c.PasswordRef, "vault:datasources/") && s.creds != nil {
 		_ = s.creds.Delete(c.PasswordRef)
 	}
@@ -602,9 +602,9 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 	case DriverMySQL, DriverPostgres, DriverSQLite:
 		res = testSQL(ctx, conn)
 	case DriverElasticsearch:
-		res = testElasticsearch(ctx, conn)
+		res = testElasticsearch(ctx, nil, conn)
 	case DriverClickHouse:
-		res = testClickHouse(ctx, s.chs, conn)
+		res = testClickHouse(ctx, conn)
 	case DriverAliyunSLS:
 		res = testAliyunSLS(ctx, conn)
 	default:
@@ -651,9 +651,9 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 	case DriverMySQL, DriverPostgres, DriverSQLite:
 		snap, err = syncSQLSchema(ctx, s.pools, conn)
 	case DriverElasticsearch:
-		snap, err = syncElasticsearchSchema(ctx, conn)
+		snap, err = syncElasticsearchSchema(ctx, s.es, conn)
 	case DriverClickHouse:
-		snap, err = syncClickHouseSchema(ctx, s.chs, conn)
+		snap, err = syncClickHouseSchema(ctx, s.pools, conn)
 	case DriverAliyunSLS:
 		snap, err = syncAliyunSLSSchema(ctx, conn)
 	default:
@@ -729,9 +729,9 @@ func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req
 	case DriverMySQL, DriverPostgres, DriverSQLite:
 		res, err = querySQL(ctx, s.pools, conn, req)
 	case DriverElasticsearch:
-		res, err = queryElasticsearch(ctx, conn, req)
+		res, err = queryElasticsearch(ctx, s.es, conn, req)
 	case DriverClickHouse:
-		res, err = queryClickHouse(ctx, s.chs, conn, req)
+		res, err = queryClickHouse(ctx, s.pools, conn, req)
 	case DriverAliyunSLS:
 		res, err = queryAliyunSLS(ctx, conn, req)
 	default:

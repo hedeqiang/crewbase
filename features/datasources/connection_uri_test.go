@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 func TestParseConnectionURIFields(t *testing.T) {
@@ -84,7 +86,8 @@ func TestClickHouseURIUsesEditableAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := DataSourceConfig{Host: fields["host"].(string), Port: fields["port"].(int), TLSMode: fields["tlsMode"].(string)}
-	if base, err := chBaseURL(cfg); err != nil || base != "https://[::1]:8443" {
-		t.Fatalf("unexpected endpoint %q: %v", base, err)
+	opts, _, err := buildClickHouseOptions(ResolvedConn{Config: cfg})
+	if err != nil || opts.Protocol != clickhouse.HTTP || len(opts.Addr) != 1 || opts.Addr[0] != "[::1]:8443" || opts.TLS == nil {
+		t.Fatalf("unexpected options %+v: %v", opts, err)
 	}
 }

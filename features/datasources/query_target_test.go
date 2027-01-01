@@ -1,8 +1,6 @@
 package datasources
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -44,22 +42,20 @@ func TestQueryDatabaseScope(t *testing.T) {
 }
 
 func TestTargetDiscoveryAndReplay(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv, _ := newCHMockServer(t, func(w http.ResponseWriter, r *http.Request, query string) {
 		if r.URL.Query().Get("readonly") != "1" {
 			t.Error("not read-only")
 		}
 		db := r.URL.Query().Get("database")
-		raw, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(raw), "SHOW DATABASES") {
+		if strings.Contains(query, "SHOW DATABASES") {
 			if db != "primary" {
 				t.Error("unexpected discovery target")
 			}
-			w.Write([]byte(`{"data":[["primary"],["ledger"]]}`))
+			_, _ = w.Write(encodeCHNativeBlock(t, []chTestCol{{"name", "String"}}, [][]any{{"primary"}, {"ledger"}}))
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"meta": []any{map[string]string{"name": "db", "type": "String"}}, "data": [][]any{{db}}, "rows": 1})
-	}))
-	defer srv.Close()
+		_, _ = w.Write(encodeCHNativeBlock(t, []chTestCol{{"db", "String"}}, [][]any{{db}}))
+	})
 	svc, _ := newTestService(t)
 	defer svc.Close()
 	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "warehouse", Driver: DriverClickHouse, Database: "primary", URL: srv.URL, DenyTables: []string{"restricted"}}})

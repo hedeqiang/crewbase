@@ -113,7 +113,7 @@ func TestCatalogProjectAuthorizationAndPartialPermissions(t *testing.T) {
 func TestCatalogSQLScopeAndCacheIsolation(t *testing.T) {
 	svc, _ := newTestService(t)
 	defer svc.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv, _ := newCHMockServer(t, func(w http.ResponseWriter, r *http.Request, query string) {
 		db := r.URL.Query().Get("database")
 		if db != "ledger" {
 			t.Errorf("unexpected db %s", db)
@@ -121,9 +121,18 @@ func TestCatalogSQLScopeAndCacheIsolation(t *testing.T) {
 		if r.URL.Query().Get("readonly") != "1" {
 			t.Error("expected read-only")
 		}
-		w.Write([]byte(`{"data":[["ledger_entries","table","资金流水","external_id","String","外部订单号"],["restricted","table","","secret","String",""]]}`))
-	}))
-	defer srv.Close()
+		_, _ = w.Write(encodeCHNativeBlock(t, []chTestCol{
+			{"table", "String"},
+			{"engine", "String"},
+			{"tcomment", "String"},
+			{"name", "String"},
+			{"type", "String"},
+			{"comment", "String"},
+		}, [][]any{
+			{"ledger_entries", "table", "资金流水", "external_id", "String", "外部订单号"},
+			{"restricted", "table", "", "secret", "String", ""},
+		}))
+	})
 	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "warehouse", Driver: DriverClickHouse, Database: "shop", URL: srv.URL, DenyTables: []string{"restricted"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -149,20 +158,31 @@ func TestCatalogSQLScopeAndCacheIsolation(t *testing.T) {
 func TestChatCatalogSearchAndDescribeAcrossDatabases(t *testing.T) {
 	svc, _ := newTestService(t)
 	defer svc.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
+	catalogCols := []chTestCol{
+		{"table", "String"},
+		{"engine", "String"},
+		{"tcomment", "String"},
+		{"name", "String"},
+		{"type", "String"},
+		{"comment", "String"},
+	}
+	srv, _ := newCHMockServer(t, func(w http.ResponseWriter, r *http.Request, query string) {
 		switch {
-		case string(b) == "SHOW DATABASES":
-			w.Write([]byte(`{"data":[["store"],["ledger"]]}`))
-		case !strings.Contains(string(b), "system.columns"):
+		case query == "SHOW DATABASES":
+			_, _ = w.Write(encodeCHNativeBlock(t, []chTestCol{{"name", "String"}}, [][]any{{"store"}, {"ledger"}}))
+		case !strings.Contains(query, "system.columns"):
 			t.Error("discovery read business rows")
 		case r.URL.Query().Get("database") == "ledger":
-			w.Write([]byte(`{"data":[["entries","table","账务流水","order_id","String","关联订单"],["secrets","table","账务流水","password","String",""]]}`))
+			_, _ = w.Write(encodeCHNativeBlock(t, catalogCols, [][]any{
+				{"entries", "table", "账务流水", "order_id", "String", "关联订单"},
+				{"secrets", "table", "账务流水", "password", "String", ""},
+			}))
 		default:
-			w.Write([]byte(`{"data":[["accounts","table","账户","user_id","String",""]]}`))
+			_, _ = w.Write(encodeCHNativeBlock(t, catalogCols, [][]any{
+				{"accounts", "table", "账户", "user_id", "String", ""},
+			}))
 		}
-	}))
-	defer srv.Close()
+	})
 	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "warehouse", Driver: DriverClickHouse, Database: "store", URL: srv.URL, DenyTables: []string{"secrets"}, AllowAgentTargetSwitch: true}})
 	if err != nil {
 		t.Fatal(err)
@@ -298,16 +318,26 @@ func TestCatalogBoundedSearchContinuation(t *testing.T) {
 	svc, _ := newTestService(t)
 	defer svc.Close()
 	var reads atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		if string(b) == "SHOW DATABASES" {
-			io.WriteString(w, `{"data":[["store"],["a"],["b"],["c"],["d"],["e"],["f"],["g"],["h"],["ledger"]]}`)
+	catalogCols := []chTestCol{
+		{"table", "String"},
+		{"engine", "String"},
+		{"tcomment", "String"},
+		{"name", "String"},
+		{"type", "String"},
+		{"comment", "String"},
+	}
+	srv, _ := newCHMockServer(t, func(w http.ResponseWriter, r *http.Request, query string) {
+		if query == "SHOW DATABASES" {
+			_, _ = w.Write(encodeCHNativeBlock(t, []chTestCol{{"name", "String"}}, [][]any{
+				{"store"}, {"a"}, {"b"}, {"c"}, {"d"}, {"e"}, {"f"}, {"g"}, {"h"}, {"ledger"},
+			}))
 			return
 		}
 		reads.Add(1)
-		io.WriteString(w, `{"data":[["transfers","table","","order_id","String",""]]}`)
-	}))
-	defer srv.Close()
+		_, _ = w.Write(encodeCHNativeBlock(t, catalogCols, [][]any{
+			{"transfers", "table", "", "order_id", "String", ""},
+		}))
+	})
 	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "warehouse", Driver: DriverClickHouse, Database: "store", URL: srv.URL, AllowAgentTargetSwitch: true}})
 	if err != nil {
 		t.Fatal(err)

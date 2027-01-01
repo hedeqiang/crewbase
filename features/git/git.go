@@ -83,9 +83,10 @@ type Service struct {
 	probe sync.Map // dir → probed
 	// enqueue hands an agent a message (reviews, fix rounds); tests swap it.
 	enqueue func(a *agent.Agent, in agent.Input) error
-	// ghCallFor is the GitHub transport for a host (tests swap the local
-	// gh for a fake server)
+	// ghCallFor is a lightweight test transport override for a host.
 	ghCallFor func(host string) ghCall
+	// ghRESTFor configures go-gh's RESTClient for a host (tests swap in a mock HTTP client / baseURL).
+	ghRESTFor func(host string) *ghRESTConfig
 	// ghReachFor says whether gh reaches a host: ok, missing, login (tests)
 	ghReachFor func(host string) string
 }
