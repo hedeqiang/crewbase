@@ -42,6 +42,7 @@ func (b *builtinBrowser) prunePendingPopupsLocked(now time.Time) {
 			kept = append(kept, p)
 		}
 	}
+	clear(b.pendingPopups[len(kept):])
 	b.pendingPopups = kept
 }
 

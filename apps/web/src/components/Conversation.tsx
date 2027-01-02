@@ -123,6 +123,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const approvals = useStore((s) => s.approvals);
 
   type ResendGuardState = {
+    reqId: number;
     seq: number;
     sourceText: string;
     partialText?: string;
@@ -138,12 +139,17 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const [resendGuard, setResendGuard] = useState<ResendGuardState | null>(null);
   const resendGuardRef = useRef<ResendGuardState | null>(null);
   resendGuardRef.current = resendGuard;
-  useEffect(
-    () => () => {
+  const mountedRef = useRef(true);
+  const resendReqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    resendReqRef.current += 1;
+    return () => {
+      mountedRef.current = false;
       resendGuardRef.current?.resolve(false);
-    },
-    [],
-  );
+      resendGuardRef.current = null;
+    };
+  }, []);
 
   const doResend = useCallback(
     async (seq: number, text?: string): Promise<boolean> => {
@@ -152,7 +158,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
         await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
         return true;
       } catch (e) {
-        toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
+        if (mountedRef.current) toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
         return false;
       }
     },
@@ -168,45 +174,59 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             compactedUpto,
             lastTurn,
             resend: async (seq, text, onDraftChange) => {
+              const reqId = ++resendReqRef.current;
+              const isStale = () => !mountedRef.current || resendReqRef.current !== reqId;
               if (text && mayContainSecret(text)) {
-                let canStore = tier === "desktop";
-                let existingIds: string[] = [];
-                let unavailableReason: string | undefined;
-                if (canStore) {
-                  try {
-                    const r = await API.vault();
-                    existingIds = (r.items ?? []).map((it) => it.id);
-                  } catch (e) {
-                    canStore = false;
-                    unavailableReason = errMsg(e);
-                  }
-                }
                 try {
-                  const { prepareSecretGuardItems } = await import("../lib/secretGuard");
-                  const { items, existingNames } = prepareSecretGuardItems(text, existingIds, canStore);
-                  if (items.length > 0) {
-                    return await new Promise<boolean>((resolve) => {
-                      setResendGuard((prev) => {
-                        prev?.resolve(false);
-                        return {
-                          seq,
-                          sourceText: text,
-                          items,
-                          existingNames,
-                          canStore,
-                          unavailableReason,
-                          busy: false,
-                          onDraftChange,
-                          resolve,
-                        };
+                  const { detectSecrets } = await import("../lib/secretDetect");
+                  if (isStale()) return false;
+                  if (detectSecrets(text).length > 0) {
+                    let canStore = tier === "desktop";
+                    let existingIds: string[] = [];
+                    let unavailableReason: string | undefined;
+                    if (canStore) {
+                      try {
+                        const r = await API.vault();
+                        existingIds = (r.items ?? []).map((it) => it.id);
+                      } catch (e) {
+                        canStore = false;
+                        unavailableReason = errMsg(e);
+                      }
+                      if (isStale()) return false;
+                    }
+                    const { prepareSecretGuardItems } = await import("../lib/secretGuard");
+                    if (isStale()) return false;
+                    const { items, existingNames } = prepareSecretGuardItems(text, existingIds, canStore);
+                    if (items.length > 0) {
+                      return await new Promise<boolean>((resolve) => {
+                        if (isStale()) {
+                          resolve(false);
+                          return;
+                        }
+                        setResendGuard((prev) => {
+                          prev?.resolve(false);
+                          return {
+                            reqId,
+                            seq,
+                            sourceText: text,
+                            items,
+                            existingNames,
+                            canStore,
+                            unavailableReason,
+                            busy: false,
+                            onDraftChange,
+                            resolve,
+                          };
+                        });
                       });
-                    });
+                    }
                   }
                 } catch (e) {
-                  toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
+                  if (!isStale()) toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
                   return false;
                 }
               }
+              if (isStale()) return false;
               return doResend(seq, text);
             },
           }
@@ -216,21 +236,24 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
 
   const storeResendSecrets = async () => {
     const guard = resendGuardRef.current;
-    if (!guard || guard.busy) return;
-    setResendGuard((g) => (g === guard ? { ...g, busy: true, error: undefined } : g));
+    if (!guard || guard.busy || !mountedRef.current || resendReqRef.current !== guard.reqId) return;
+    const isStale = () => !mountedRef.current || resendReqRef.current !== guard.reqId;
+    setResendGuard((g) => (g && g.reqId === guard.reqId ? { ...g, busy: true, error: undefined } : g));
     try {
       const { storeAndReplaceSecrets } = await import("../lib/secretGuard");
+      if (isStale()) return;
       const res = await storeAndReplaceSecrets(
         guard.sourceText,
         guard.items,
         { addSecret: API.addSecret, replaceSecret: API.replaceSecret },
         { overwriteAllowed: guard.existingNames, formatError: errMsg },
       );
+      if (isStale()) return;
       if (!res.ok) {
         const message = t("sec.guardStoreFailed", { error: res.error ?? "" });
         toast(message, "error");
         setResendGuard((g) =>
-          g && g.resolve === guard.resolve ? { ...g, busy: false, items: res.items, partialText: res.text, error: message } : g,
+          g && g.reqId === guard.reqId ? { ...g, busy: false, items: res.items, partialText: res.text, error: message } : g,
         );
         return;
       }
@@ -238,12 +261,17 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       setResendGuard(null);
       toast(t("sec.guardSavedToast", { n: totalStored }));
       const ok = await doResend(guard.seq, res.text);
+      if (isStale()) {
+        guard.resolve(false);
+        return;
+      }
       if (!ok) guard.onDraftChange?.(res.text);
       guard.resolve(ok);
     } catch (e) {
+      if (isStale()) return;
       const message = t("sec.guardStoreFailed", { error: errMsg(e) });
       toast(message, "error");
-      setResendGuard((g) => (g && g.resolve === guard.resolve ? { ...g, busy: false, error: message } : g));
+      setResendGuard((g) => (g && g.reqId === guard.reqId ? { ...g, busy: false, error: message } : g));
     }
   };
   const pendingApprovalAgents = useMemo(() => {
@@ -301,10 +329,14 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             onStore={() => void storeResendSecrets()}
             onSendRaw={() => {
               const guard = resendGuardRef.current;
-              if (!guard || guard.busy) return;
+              if (!guard || guard.busy || !mountedRef.current || resendReqRef.current !== guard.reqId) return;
               const toSend = guard.partialText ?? guard.sourceText;
               setResendGuard(null);
               void doResend(guard.seq, toSend).then((ok) => {
+                if (!mountedRef.current || resendReqRef.current !== guard.reqId) {
+                  guard.resolve(false);
+                  return;
+                }
                 if (!ok && guard.partialText) guard.onDraftChange?.(guard.partialText);
                 guard.resolve(ok);
               });
@@ -312,6 +344,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             onCancel={() => {
               const guard = resendGuardRef.current;
               if (!guard || guard.busy) return;
+              resendReqRef.current++;
               if (guard.partialText) guard.onDraftChange?.(guard.partialText);
               setResendGuard(null);
               guard.resolve(false);

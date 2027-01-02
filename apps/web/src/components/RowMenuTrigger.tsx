@@ -91,6 +91,7 @@ export function RowMenuHost() {
     if (queued) setMounted(true);
     return () => {
       onMount = null;
+      queued = null;
     };
   }, []);
   if (!mounted) return null;

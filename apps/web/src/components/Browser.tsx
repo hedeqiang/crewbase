@@ -155,7 +155,7 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
         )
       ) : (
         <p className="small" style={{ margin: "8px 0 0" }}>
-          {viewer ? t("br.viewerNote") : other ? t("br.other") : t("br.privacy")}
+          {viewer ? t("br.viewerNote") : other && held ? t("br.other") : t("br.privacy")}
         </p>
       )}
       <div className="acts">

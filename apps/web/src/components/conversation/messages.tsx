@@ -262,6 +262,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const cancelEdit = () => {
+    if (busy) return;
     setEditing(false);
     requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
   };
@@ -303,13 +304,14 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
           <textarea
             ref={ta}
             value={draft}
+            readOnly={busy}
             aria-label={t("msg.edit")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (isComposing(e)) return;
               if (e.key === "Escape") {
                 e.preventDefault();
-                cancelEdit();
+                if (!busy) cancelEdit();
               } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 void submit();
@@ -319,7 +321,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
           <div className="editfoot">
             <span className="small">{t("msg.editHint")}</span>
             <span className="editbtns">
-              <button type="button" className="btn ghost" onClick={cancelEdit}>
+              <button type="button" className="btn ghost" disabled={busy} onClick={cancelEdit}>
                 {t("common.cancel")}
               </button>
               <button
