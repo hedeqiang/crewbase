@@ -180,8 +180,8 @@ func ResolvePath(call tools.Call, p string) (string, error) {
 	return filepath.Join(base, p), nil
 }
 
-func (b *basic) clipFor(call tools.Call, label, s string, extraSecrets ...string) (string, bool) {
-	out, _, truncated := ClipOutput(call, label, s, b.maxRes, extraSecrets...)
+func (b *basic) clipFor(ctx context.Context, call tools.Call, label, s string, extraSecrets ...string) (string, bool) {
+	out, _, truncated := ClipOutputContext(ctx, call, label, s, b.maxRes, extraSecrets...)
 	return out, truncated
 }
 
@@ -283,7 +283,7 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 		if args.Timeout > 0 {
 			timeout = min(time.Duration(args.Timeout*float64(time.Second)), MaxJobTimeout)
 		}
-		return b.jobs.start(call, args.Command, shell.ExecRequest{
+		return b.jobs.start(ctx, call, args.Command, shell.ExecRequest{
 			Command: args.Command, Cwd: cwd, Timeout: timeout, Policy: PolicyFor(call, b.hosts), Env: env,
 		}, secretVals)
 	}
@@ -305,10 +305,10 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 		}
 		return tools.Errorf("command could not be run: %v", err), nil
 	}
-	return b.formatRun(call, res, secretVals), nil
+	return b.formatRun(ctx, call, res, secretVals), nil
 }
 
-func (b *basic) formatRun(call tools.Call, r shell.RunResult, secretVals []string) tools.Result {
+func (b *basic) formatRun(ctx context.Context, call tools.Call, r shell.RunResult, secretVals []string) tools.Result {
 	var s strings.Builder
 	switch {
 	case r.TimedOut:
@@ -346,7 +346,7 @@ func (b *basic) formatRun(call tools.Call, r shell.RunResult, secretVals []strin
 		}
 		s.WriteString(".\n")
 	}
-	out, _ := b.clipFor(call, "bash", s.String(), secretVals...)
+	out, _ := b.clipFor(ctx, call, "bash", s.String(), secretVals...)
 	return tools.Result{Content: out, IsError: r.ExitCode != 0 || r.TimedOut || r.Cancelled || r.Blocked, Blocked: r.Blocked, Data: r}
 }
 
@@ -549,7 +549,7 @@ func (b *basic) listTool() *tools.Tool {
 					fmt.Fprintf(&s, "%s\t%d\n", e.Name, e.Size)
 				}
 			}
-			out, _ := b.clipFor(call, "list_dir", s.String())
+			out, _ := b.clipFor(ctx, call, "list_dir", s.String())
 			return tools.Text(out), nil
 		},
 	}

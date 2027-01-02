@@ -1,6 +1,7 @@
 package toolsbasic
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -88,13 +89,21 @@ func sanitizeSpillSegment(s string) string {
 // redacted output is written to a 0600 temporary file inside that scope and
 // referenced in the inline truncation notice.
 func ClipOutput(call tools.Call, label, raw string, maxBytes int, extraSecrets ...string) (out, spillPath string, truncated bool) {
+	return ClipOutputContext(context.Background(), call, label, raw, maxBytes, extraSecrets...)
+}
+
+// ClipOutputContext is like ClipOutput but honors ctx's tool-redaction policy
+// (such as host RedactToolPatterns config and pure-local-model detection) while
+// always scrubbing exact known Vault/credential secrets and extraSecrets before
+// slicing and spilling to disk.
+func ClipOutputContext(ctx context.Context, call tools.Call, label, raw string, maxBytes int, extraSecrets ...string) (out, spillPath string, truncated bool) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxResultBytes
 	}
 	if len(raw) <= maxBytes {
 		return raw, "", false
 	}
-	clean := redact.With(redact.Redact(raw), extraSecrets)
+	clean := redact.ScrubToolOutput(ctx, raw, extraSecrets...)
 	if len(clean) <= maxBytes {
 		return clean, "", false
 	}

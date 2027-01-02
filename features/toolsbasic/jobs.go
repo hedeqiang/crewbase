@@ -20,6 +20,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/shell"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -42,8 +43,9 @@ type job struct {
 	Command string
 	Started time.Time
 
-	cancel  context.CancelFunc
-	secrets []string // values given through bash's secrets, kept out of reports
+	cancel     context.CancelFunc
+	secrets    []string // values given through bash's secrets, kept out of reports
+	localModel bool     // caller turn ran exclusively on a local model
 
 	mu       sync.Mutex
 	log      []byte // latest output, interleaved, at most jobLogBytes
@@ -135,7 +137,7 @@ func (js *jobs) get(agentID, id string) (*job, bool) {
 }
 
 // start runs req in the background for call.
-func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest, secrets []string) (tools.Result, error) {
+func (js *jobs) start(callCtx context.Context, call tools.Call, command string, req shell.ExecRequest, secrets []string) (tools.Result, error) {
 	running := 0
 	for _, j := range js.forAgent(call.Agent) {
 		j.mu.Lock()
@@ -152,7 +154,7 @@ func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest, se
 	id := fmt.Sprintf("job%d", js.seq)
 	js.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &job{ID: id, Agent: call.Agent, Command: command, Started: time.Now(), cancel: cancel, secrets: secrets}
+	j := &job{ID: id, Agent: call.Agent, Command: command, Started: time.Now(), cancel: cancel, secrets: secrets, localModel: agentloop.IsLocalModel(callCtx)}
 	if call.Session != nil {
 		j.Session = call.Session.ID()
 		j.Thread = call.Thread
@@ -228,7 +230,8 @@ func (js *jobs) report(j *job) {
 	b.WriteString("If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.")
 	// A report is a message, not a tool result: the redaction of tool
 	// results does not see it, and it is saved and sent to the model as is.
-	text := redact.With(redact.Redact(b.String()), j.secrets)
+	scrubCtx := agentloop.WithLocalModel(js.c.Context(), j.localModel)
+	text := redact.ScrubToolOutputFor(js.c, scrubCtx, b.String(), j.secrets...)
 	_, _ = a.Enqueue(agent.Input{Session: j.Session, Thread: j.Thread, Text: text, From: "job", Tag: "job:" + j.ID})
 }
 

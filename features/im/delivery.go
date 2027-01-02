@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -201,7 +203,11 @@ func (g *Gateway) deliveryAgent(j delivery) (*agent.Agent, bool) {
 	return a, g.linkedAssistant(j.Chat, j.PrimarySender) == a
 }
 func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard, input agent.Input, completed bool) {
-	j := g.newDelivery(b, reply, parts)
+	scrubbed := make([]string, len(parts))
+	for i, p := range parts {
+		scrubbed[i] = g.scrubOutboundKnown(p)
+	}
+	j := g.newDelivery(b, reply, scrubbed)
 	if a, ok := kernel.Use[*agent.Registry](g.c, agent.ServiceKey).Get(j.Agent); ok && a.Spec().Primary {
 		j.PrimarySender = input.SenderID
 		j.PrimaryGroup = input.Personal == ""
@@ -231,6 +237,13 @@ func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts [
 }
 
 func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
+	if len(j.Parts) > 0 {
+		parts := make([]string, len(j.Parts))
+		for i, p := range j.Parts {
+			parts[i] = g.scrubOutboundKnown(p)
+		}
+		j.Parts = parts
+	}
 	if j.Brief != nil {
 		j.Unsent = true
 		if err := g.checkpoint(j); err != nil {
@@ -468,6 +481,11 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		if err != nil || sha256.Sum256(data) != f.Hash {
 			return errors.New("IM file missing or changed")
 		}
+		if isTextAttachmentMime(f.Mime) && utf8.Valid(data) {
+			if scrubbed := g.scrubOutboundKnown(string(data)); scrubbed != string(data) {
+				data = []byte(scrubbed)
+			}
+		}
 		att := Attachment{Name: f.Name, Kind: f.Kind, Mime: f.Mime, Data: data}
 		ref, err := retryDial(ctx, func() (Ref, error) {
 			if err := g.limiter.Wait(ctx); err != nil {
@@ -495,4 +513,17 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		g.react(j.ReplyTo, ReactionDone)
 	}
 	return nil
+}
+
+func isTextAttachmentMime(mime string) bool {
+	mime = strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	if strings.HasPrefix(mime, "text/") {
+		return true
+	}
+	switch mime {
+	case "application/json", "application/xml", "application/yaml", "application/x-yaml",
+		"application/toml", "application/javascript", "application/x-sh":
+		return true
+	}
+	return strings.HasSuffix(mime, "+json") || strings.HasSuffix(mime, "+xml")
 }

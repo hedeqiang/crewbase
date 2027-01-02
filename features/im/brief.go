@@ -195,6 +195,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		if scheduled && !g.recordRun(scope, "approved") {
 			return
 		}
+		body = g.scrubOutboundKnown(body)
 		job := g.newDelivery(b, in.MessageID, []string{body})
 		job.MarkDone = !scheduled
 		job.Brief = &draft.Scope

@@ -1,7 +1,14 @@
-// Package redact scrubs secrets from tool results, streamed model text, logs
-// and diagnostics (docs/06 §5, docs/05 §5). It replaces every secret value
-// known to the credentials service (min length 6) and common token shapes
-// with "[redacted]".
+// Package redact scrubs secrets across a layered policy (docs/06 §5, docs/05 §5):
+//
+//  1. Known Vault/credential secrets (exact literal match, min length 6) are
+//     ALWAYS scrubbed across model streams, completed replies, tool outputs,
+//     spilled files, logs, and outbound IM messages — zero false positives.
+//  2. Broad regex patterns (sk-..., ghp_..., PEM private keys, Bearer tokens,
+//     etc.) are OFF by default on model streams and assistant replies
+//     (RedactStreamPatterns=false) so code examples and placeholder keys are
+//     never mangled, and ON by default on tool outputs sent to cloud models
+//     (RedactToolPatterns=true, automatically skipped for pure local models
+//     such as Ollama/local or when RedactToolPatterns=false).
 package redact
 
 import (
@@ -24,6 +31,9 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
+// ServiceKey is the kernel service key of the loaded *Service.
+const ServiceKey = "redact"
+
 // Placeholder replaces redacted content.
 const Placeholder = "[redacted]"
 
@@ -38,6 +48,128 @@ const MaxDiagnostic = 4096
 // implements it).
 type SecretSource interface {
 	Secrets() []string
+}
+
+// Config configures optional broad regex pattern scrubbing layers for
+// @crewbase/redact. Exact scrubbing of known Vault/credential secrets is
+// always active regardless of these switches.
+type Config struct {
+	// RedactStreamPatterns enables broad regex token/PEM scrubbing on
+	// streamed model chunks (llm.StreamChunk) and completed assistant replies
+	// (agentloop.Response). Default: false (avoids mangling code examples and
+	// dummy keys; known Vault secrets are still scrubbed literally).
+	RedactStreamPatterns bool `json:"redactStreamPatterns,omitempty"`
+	// RedactToolPatterns enables broad regex token/PEM scrubbing on tool
+	// outputs (tools.PostExecute) and clipped/spilled tool outputs.
+	// Default: true for non-local models; automatically skipped when the
+	// active turn runs exclusively on a local model (adapter Kind == "local")
+	// or when set to false. Known Vault secrets are always scrubbed literally.
+	RedactToolPatterns *bool `json:"redactToolPatterns,omitempty"`
+}
+
+// ToolPatternsEnabled reports whether broad regex pattern scrubbing is
+// configured on for tool outputs (defaults to true).
+func (c Config) ToolPatternsEnabled() bool {
+	return c.RedactToolPatterns == nil || *c.RedactToolPatterns
+}
+
+// Service exposes the loaded redact plugin's layered scrubbing operations to
+// host-side callers (toolsbasic, subagent, IM gateways).
+type Service struct {
+	cfg     Config
+	secrets func() *secretSet
+}
+
+// StreamPatternsEnabled reports whether broad regex patterns are enabled on
+// streamed model output and completed assistant responses.
+func (s *Service) StreamPatternsEnabled() bool { return s.cfg.RedactStreamPatterns }
+
+// ToolPatternsEnabled reports whether broad regex patterns are configured on
+// for tool outputs (before per-context local-model checks).
+func (s *Service) ToolPatternsEnabled() bool { return s.cfg.ToolPatternsEnabled() }
+
+// ShouldRedactToolPatterns reports whether broad regex patterns apply to tool
+// output for ctx: true iff RedactToolPatterns is enabled and ctx is not
+// annotated as running exclusively on a local model (or overridden via
+// WithToolPatterns).
+func (s *Service) ShouldRedactToolPatterns(ctx context.Context) bool {
+	if override, ok := toolPatternsOverride(ctx); ok {
+		return override
+	}
+	return s.cfg.ToolPatternsEnabled() && !agentloop.IsLocalModel(ctx)
+}
+
+// ScrubKnown scrubs only exact known Vault/credential secrets from str
+// (no broad regex patterns, zero false positives on example code/keys).
+func (s *Service) ScrubKnown(str string) string {
+	if str == "" {
+		return str
+	}
+	return s.secrets().scrubKnown(str)
+}
+
+// ScrubToolOutput scrubs a tool output string according to ctx's effective
+// policy: known Vault/credential secrets and extraSecrets are always scrubbed
+// literally; broad regex patterns run only when ShouldRedactToolPatterns(ctx)
+// is true.
+func (s *Service) ScrubToolOutput(ctx context.Context, str string, extraSecrets ...string) string {
+	if str == "" {
+		return str
+	}
+	out := s.secrets().scrubKnown(str)
+	if len(extraSecrets) > 0 {
+		out = compile(extraSecrets).scrubKnown(out)
+	}
+	if s.ShouldRedactToolPatterns(ctx) {
+		out = redactPatterns(out)
+	}
+	return out
+}
+
+type serviceCtxKey struct{}
+type toolPatternsCtxKey struct{}
+
+func withService(ctx context.Context, svc *Service) context.Context {
+	if svc == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, serviceCtxKey{}, svc)
+}
+
+func serviceFromContext(ctx context.Context) *Service {
+	if ctx == nil {
+		return nil
+	}
+	svc, _ := ctx.Value(serviceCtxKey{}).(*Service)
+	return svc
+}
+
+// WithService attaches the *Service loaded on c (if any) to ctx so
+// downstream helpers such as ScrubToolOutput honor that host's Config and
+// SecretSource without relying on global state.
+func WithService(c *kernel.Context, ctx context.Context) context.Context {
+	if c == nil {
+		return ctx
+	}
+	if svc, ok := kernel.Lookup[*Service](c, ServiceKey); ok {
+		return withService(ctx, svc)
+	}
+	return ctx
+}
+
+// WithToolPatterns explicitly overrides whether broad regex pattern scrubbing
+// runs on tool outputs processed with ctx. Exact known-secret scrubbing always
+// remains active.
+func WithToolPatterns(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, toolPatternsCtxKey{}, enabled)
+}
+
+func toolPatternsOverride(ctx context.Context) (bool, bool) {
+	if ctx == nil {
+		return false, false
+	}
+	v, ok := ctx.Value(toolPatternsCtxKey{}).(bool)
+	return v, ok
 }
 
 var (
@@ -97,9 +229,8 @@ func redactPatterns(s string) string {
 
 // secretSet is the redaction work that depends only on the secret values,
 // built once per change of the set rather than per call: raw holds the
-// values long enough to scrub (for stream holdback), vals those plus their
-// JSON-escaped forms, longest first so a secret containing another is
-// replaced whole.
+// values long enough to scrub, vals those plus their JSON-escaped forms,
+// longest first so a secret containing another is replaced whole.
 type secretSet struct {
 	raw  []string
 	vals []string
@@ -120,7 +251,7 @@ func compile(secrets []string) *secretSet {
 		}
 	}
 	for _, v := range secrets {
-		if len(v) < MinSecretLen {
+		if len(v) < MinSecretLen || strings.TrimSpace(v) == "" {
 			continue
 		}
 		if _, ok := seen[v]; !ok {
@@ -134,13 +265,17 @@ func compile(secrets []string) *secretSet {
 			}
 		}
 	}
+	if len(ss.vals) == 0 {
+		return emptySet
+	}
 	sort.SliceStable(ss.vals, func(i, j int) bool { return len(ss.vals[i]) > len(ss.vals[j]) })
 	return ss
 }
 
-// redact scrubs s with the set's values and the token patterns.
-func (ss *secretSet) redact(s string) string {
-	if s == "" {
+// scrubKnown replaces only exact known secret values (and their JSON-escaped
+// forms) in s. Zero regex, zero false positives.
+func (ss *secretSet) scrubKnown(s string) string {
+	if s == "" || len(ss.vals) == 0 {
 		return s
 	}
 	for _, v := range ss.vals {
@@ -148,7 +283,23 @@ func (ss *secretSet) redact(s string) string {
 			s = strings.ReplaceAll(s, v, Placeholder)
 		}
 	}
-	return redactPatterns(s)
+	return s
+}
+
+func (ss *secretSet) redactWithMode(s string, usePatterns bool) string {
+	if s == "" {
+		return s
+	}
+	s = ss.scrubKnown(s)
+	if usePatterns {
+		s = redactPatterns(s)
+	}
+	return s
+}
+
+// redact scrubs s with the set's values and the token patterns.
+func (ss *secretSet) redact(s string) string {
+	return ss.redactWithMode(s, true)
 }
 
 // versionedSource is implemented by secret sources (the credentials
@@ -187,14 +338,16 @@ func (c *setCache) get(src SecretSource) *secretSet {
 }
 
 // streamTailRe matches an incomplete secret token prefix at the very end of a
-// streamed chunk so it is held until the next chunk arrives.
+// streamed chunk so it is held until the next chunk arrives (only used when
+// RedactStreamPatterns is explicitly enabled).
 var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?-{0,5}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github_pat|xox[abprs]?|AKI|ASI|cb|AIz|Bear(?:er)?)|-{2,5}(?:B(?:E(?:G(?:I(?:N)?)?)?)?)?)$`)
 
 const (
-	maxStreamHold    = 256
-	maxStreamEntries = 128
-	maxPEMEndTail    = 64
-	streamEntryTTL   = 2 * time.Minute
+	maxStreamHold      = 256
+	maxKnownStreamHold = 4096
+	maxStreamEntries   = 128
+	maxPEMEndTail      = 64
+	streamEntryTTL     = 2 * time.Minute
 )
 
 type streamState struct {
@@ -207,6 +360,7 @@ type streamState struct {
 }
 
 type streamRedactor struct {
+	active  atomic.Int32
 	mu      sync.Mutex
 	streams map[any]*streamState
 }
@@ -215,15 +369,18 @@ func newStreamRedactor() *streamRedactor {
 	return &streamRedactor{streams: map[any]*streamState{}}
 }
 
-func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet) (*llm.Chunk, llm.Chunk) {
+func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet, usePatterns bool) (*llm.Chunk, llm.Chunk) {
 	key := llm.StreamContextKey(ctx)
 	if key == nil || !reflect.TypeOf(key).Comparable() {
-		ch.Text = secrets.redact(ch.Text)
+		ch.Text = secrets.redactWithMode(ch.Text, usePatterns)
 		return nil, ch
 	}
 	now := time.Now()
 	sr.mu.Lock()
-	defer sr.mu.Unlock()
+	defer func() {
+		sr.active.Store(int32(len(sr.streams)))
+		sr.mu.Unlock()
+	}()
 	if len(sr.streams) > maxStreamEntries {
 		for k, st := range sr.streams {
 			if now.Sub(st.updated) > streamEntryTTL {
@@ -238,25 +395,27 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		var flushed *llm.Chunk
 		if st, ok := sr.streams[key]; ok {
 			if st.pending != "" && !st.inPEM {
-				if txt := secrets.redact(st.pending); txt != "" {
+				if txt := secrets.redactWithMode(st.pending, usePatterns); txt != "" {
 					flushed = &llm.Chunk{Type: st.lastType, Text: txt}
 				}
 			}
 			delete(sr.streams, key)
 		}
-		ch.Text = secrets.redact(ch.Text)
+		ch.Text = secrets.redactWithMode(ch.Text, usePatterns)
 		return flushed, ch
 	}
-	st, ok := sr.streams[key]
-	if !ok {
+	st := sr.streams[key]
+	if st == nil && !usePatterns && len(secrets.vals) == 0 {
+		return nil, ch
+	}
+	if st == nil {
 		st = &streamState{}
-		sr.streams[key] = st
 	}
 	st.updated = now
 	var flushed *llm.Chunk
 	if st.lastType != "" && st.lastType != ch.Type {
 		if st.pending != "" && !st.inPEM {
-			if txt := secrets.redact(st.pending); txt != "" {
+			if txt := secrets.redactWithMode(st.pending, usePatterns); txt != "" {
 				flushed = &llm.Chunk{Type: st.lastType, Text: txt}
 			}
 		}
@@ -268,11 +427,12 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 	st.lastType = ch.Type
 
 	text := ch.Text
-	if st.inPEM {
+	if usePatterns && st.inPEM {
 		buf := st.pemTail + text
 		loc := pemEndRe.FindStringIndex(buf)
 		if loc == nil {
 			st.pemTail = tailBytes(buf, maxPEMEndTail)
+			sr.streams[key] = st
 			ch.Text = ""
 			return flushed, ch
 		}
@@ -280,12 +440,13 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		st.pemTail = ""
 		text = buf[loc[1]:]
 	}
-	if st.inToken {
+	if usePatterns && st.inToken {
 		i := 0
 		for i < len(text) && isTokenChar(text[i]) {
 			i++
 		}
 		if i == len(text) {
+			sr.streams[key] = st
 			ch.Text = ""
 			return flushed, ch
 		}
@@ -295,32 +456,35 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 
 	combined := st.pending + text
 	st.pending = ""
-	if unclosedIdx, bodyStart := unclosedPEMStart(combined); unclosedIdx >= 0 {
-		prefix := secrets.redact(combined[:unclosedIdx])
-		st.inPEM = true
-		st.pemTail = tailBytes(combined[bodyStart:], maxPEMEndTail)
-		ch.Text = prefix + Placeholder
-		return flushed, ch
+	if usePatterns {
+		if unclosedIdx, bodyStart := unclosedPEMStart(combined); unclosedIdx >= 0 {
+			prefix := secrets.redactWithMode(combined[:unclosedIdx], true)
+			st.inPEM = true
+			st.pemTail = tailBytes(combined[bodyStart:], maxPEMEndTail)
+			sr.streams[key] = st
+			ch.Text = prefix + Placeholder
+			return flushed, ch
+		}
 	}
-	redacted := secrets.redact(combined)
-	if strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) && !endsWithPEMEnd(combined) {
+	redacted := secrets.redactWithMode(combined, usePatterns)
+	if usePatterns && strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) && !endsWithPEMEnd(combined) {
 		st.inToken = true
+		sr.streams[key] = st
 		ch.Text = redacted
 		return flushed, ch
 	}
-	hold := holdbackLen(redacted, secrets.raw)
-	if hold > maxStreamHold {
-		hold = maxStreamHold
-	}
+	hold := holdbackLenMode(redacted, secrets.vals, usePatterns)
 	if hold > 0 {
 		cut := len(redacted) - hold
 		for cut > 0 && !utf8.RuneStart(redacted[cut]) {
 			cut--
 		}
 		st.pending = redacted[cut:]
+		sr.streams[key] = st
 		ch.Text = redacted[:cut]
 		return flushed, ch
 	}
+	delete(sr.streams, key)
 	ch.Text = redacted
 	return flushed, ch
 }
@@ -366,17 +530,23 @@ func isTokenChar(b byte) bool {
 }
 
 func holdbackLen(s string, secrets []string) int {
+	return holdbackLenMode(s, secrets, true)
+}
+
+func holdbackLenMode(s string, secrets []string, usePatterns bool) int {
 	if s == "" {
 		return 0
 	}
 	best := 0
-	if loc := streamTailRe.FindStringIndex(s); loc != nil {
-		best = loc[1] - loc[0]
+	if usePatterns {
+		if loc := streamTailRe.FindStringIndex(s); loc != nil {
+			best = min(loc[1]-loc[0], maxStreamHold)
+		}
 	}
 	for _, v := range secrets {
 		// Reject impossible starts with a byte comparison before comparing
 		// the full suffix. Only proper prefixes can span two chunks.
-		for n := min(len(s), len(v)-1, maxStreamHold); n > best; n-- {
+		for n := min(len(s), len(v)-1, maxKnownStreamHold); n > best; n-- {
 			if s[len(s)-n] == v[0] && s[len(s)-n:] == v[:n] {
 				best = n
 				break
@@ -432,6 +602,24 @@ func With(s string, secrets []string) string {
 	return compile(secrets).redact(s)
 }
 
+// WithKnown scrubs s using ONLY the given exact secret values (no broad regex
+// patterns). Values shorter than MinSecretLen are ignored.
+func WithKnown(s string, secrets []string) string {
+	if s == "" || len(secrets) == 0 {
+		return s
+	}
+	return compile(secrets).scrubKnown(s)
+}
+
+// RedactKnown scrubs s using ONLY exact secrets known to loaded redact plugins
+// (via the credentials service). Broad regex patterns are never applied.
+func RedactKnown(s string) string {
+	if s == "" {
+		return s
+	}
+	return globalSet().scrubKnown(s)
+}
+
 // Redact scrubs s with every secret known to loaded redact plugins (via
 // the credentials service) and the token patterns. Safe for logs and
 // memory files; usable without a loaded plugin (patterns only).
@@ -440,6 +628,46 @@ func Redact(s string) string {
 		return s
 	}
 	return globalSet().redact(s)
+}
+
+// ScrubToolOutput scrubs a tool output string for ctx: known Vault/credential
+// secrets and extraSecrets are always scrubbed literally; broad regex patterns
+// are applied according to the host's RedactToolPatterns policy (default true)
+// unless ctx is annotated as running exclusively on a local model or explicitly
+// overridden via WithToolPatterns.
+func ScrubToolOutput(ctx context.Context, s string, extraSecrets ...string) string {
+	if s == "" {
+		return s
+	}
+	if svc := serviceFromContext(ctx); svc != nil {
+		return svc.ScrubToolOutput(ctx, s, extraSecrets...)
+	}
+	usePatterns := !agentloop.IsLocalModel(ctx)
+	if override, ok := toolPatternsOverride(ctx); ok {
+		usePatterns = override
+	}
+	out := globalSet().scrubKnown(s)
+	if len(extraSecrets) > 0 {
+		out = compile(extraSecrets).scrubKnown(out)
+	}
+	if usePatterns {
+		out = redactPatterns(out)
+	}
+	return out
+}
+
+// ScrubToolOutputFor scrubs a tool output string using the *Service loaded on
+// c when present, falling back to ScrubToolOutput(ctx, ...).
+func ScrubToolOutputFor(c *kernel.Context, ctx context.Context, s string, extraSecrets ...string) string {
+	if s == "" {
+		return s
+	}
+	if c != nil {
+		if svc, ok := kernel.Lookup[*Service](c, ServiceKey); ok {
+			return svc.ScrubToolOutput(ctx, s, extraSecrets...)
+		}
+	}
+	return ScrubToolOutput(ctx, s, extraSecrets...)
 }
 
 // Diagnostic redacts s and caps it at MaxDiagnostic bytes (on a UTF-8
@@ -457,14 +685,17 @@ func Diagnostic(s string) string {
 	return s[:cut] + marker
 }
 
-// Result redacts a tool result's content and structured data.
-func Result(r tools.Result, secrets []string) tools.Result { return redactResult(r, compile(secrets)) }
+// Result redacts a tool result's content and structured data (known secrets
+// plus broad regex token/PEM patterns).
+func Result(r tools.Result, secrets []string) tools.Result {
+	return redactResult(r, compile(secrets), true)
+}
 
-func redactResult(r tools.Result, secrets *secretSet) tools.Result {
-	r.Content = secrets.redact(r.Content)
+func redactResult(r tools.Result, secrets *secretSet, usePatterns bool) tools.Result {
+	r.Content = secrets.redactWithMode(r.Content, usePatterns)
 	if r.Data != nil {
 		if b, err := json.Marshal(r.Data); err == nil {
-			if red := redactJSON(json.RawMessage(b), secrets); string(red) != string(b) {
+			if red := redactJSON(json.RawMessage(b), secrets, usePatterns); string(red) != string(b) {
 				r.Data = red
 			}
 		}
@@ -472,17 +703,21 @@ func redactResult(r tools.Result, secrets *secretSet) tools.Result {
 	return r
 }
 
-// Response redacts a complete model reply: consecutive text parts are
-// joined first (so a secret split across stream chunks is caught), then
-// text, thinking text and every tool call's argument strings are scrubbed.
-// A signed thinking part (provider Meta) whose text had to change loses its
-// Meta: the signature would no longer verify, and unsigned thinking is not
-// sent back to models.
+// Response scrubs known secret values from a complete model reply: consecutive
+// text parts are joined first (so a secret split across stream chunks is
+// caught), then text, thinking text and every tool call's argument strings are
+// scrubbed. Broad regex patterns are not applied by default (matching the
+// streaming policy). A signed thinking part (provider Meta) whose text had to
+// change loses its Meta: the signature would no longer verify, and unsigned
+// thinking is not sent back to models.
 func Response(r llm.Response, secrets []string) llm.Response {
-	return redactResponse(r, compile(secrets))
+	return redactResponse(r, compile(secrets), false)
 }
 
-func redactResponse(r llm.Response, secrets *secretSet) llm.Response {
+func redactResponse(r llm.Response, secrets *secretSet, usePatterns bool) llm.Response {
+	if !usePatterns && len(secrets.vals) == 0 {
+		return r
+	}
 	parts := make([]llm.Part, 0, len(r.Message.Parts))
 	for _, p := range r.Message.Parts {
 		if n := len(parts); n > 0 && p.Type == "text" && parts[n-1].Type == "text" && (len(p.Meta) == 0 || len(p.Meta) == 1 && p.Meta[llm.MetaPhase] != "") && maps.Equal(p.Meta, parts[n-1].Meta) {
@@ -502,29 +737,29 @@ func redactResponse(r llm.Response, secrets *secretSet) llm.Response {
 				end++
 			}
 			if end == i+1 {
-				p.Text = secrets.redact(p.Text)
+				p.Text = secrets.redactWithMode(p.Text, usePatterns)
 				continue
 			}
 			var original, clean strings.Builder
 			for j := i; j < end; j++ {
 				original.WriteString(parts[j].Text)
-				parts[j].Text = secrets.redact(parts[j].Text)
+				parts[j].Text = secrets.redactWithMode(parts[j].Text, usePatterns)
 				clean.WriteString(parts[j].Text)
 			}
-			if secrets.redact(original.String()) != clean.String() {
+			if secrets.redactWithMode(original.String(), usePatterns) != clean.String() {
 				for j := i; j < end; j++ {
 					parts[j].Text = Placeholder
 				}
 			}
 			i = end - 1
 		case p.Type == "thinking":
-			if red := secrets.redact(p.Text); red != p.Text {
+			if red := secrets.redactWithMode(p.Text, usePatterns); red != p.Text {
 				p.Text = red
 				p.Meta = nil
 			}
 		case p.ToolCall != nil:
 			tc := *p.ToolCall
-			tc.Args = redactJSON(tc.Args, secrets)
+			tc.Args = redactJSON(tc.Args, secrets, usePatterns)
 			p.ToolCall = &tc
 		}
 	}
@@ -535,35 +770,35 @@ func redactResponse(r llm.Response, secrets *secretSet) llm.Response {
 // JSON redacts every string value (and object key) inside a JSON document,
 // keeping it valid JSON. Invalid input is redacted as plain text.
 func JSON(raw json.RawMessage, secrets []string) json.RawMessage {
-	return redactJSON(raw, compile(secrets))
+	return redactJSON(raw, compile(secrets), true)
 }
 
 // RedactJSON applies Redact to JSON string values and keys, including
 // escaped strings, without treating the JSON syntax as part of a secret.
 func RedactJSON(raw json.RawMessage) json.RawMessage {
-	return redactJSON(raw, globalSet())
+	return redactJSON(raw, globalSet(), true)
 }
 
-func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
-	if len(raw) == 0 {
+func redactJSON(raw json.RawMessage, secrets *secretSet, usePatterns bool) json.RawMessage {
+	if len(raw) == 0 || (!usePatterns && len(secrets.vals) == 0) {
 		return raw
 	}
 	var v any
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.UseNumber()
 	if err := dec.Decode(&v); err != nil {
-		return json.RawMessage(secrets.redact(string(raw)))
+		return json.RawMessage(secrets.redactWithMode(string(raw), usePatterns))
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
-		return json.RawMessage(secrets.redact(string(raw)))
+		return json.RawMessage(secrets.redactWithMode(string(raw), usePatterns))
 	}
 	changed := false
 	var walk func(any) any
 	walk = func(x any) any {
 		switch t := x.(type) {
 		case string:
-			if red := secrets.redact(t); red != t {
+			if red := secrets.redactWithMode(t, usePatterns); red != t {
 				changed = true
 				return red
 			}
@@ -576,7 +811,7 @@ func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 		case map[string]any:
 			out := make(map[string]any, len(t))
 			for k, val := range t {
-				nk := secrets.redact(k)
+				nk := secrets.redactWithMode(k, usePatterns)
 				if nk != k {
 					changed = true
 				}
@@ -597,16 +832,20 @@ func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 	return b
 }
 
-// Plugin registers redaction on tools/post-execute, agent/response and
-// llm/stream. It
-// prepends both middlewares and redacts on the way out, so it sees the
-// final output of every other listener. Uses the `credentials` service
-// when present (looked up per call, so load order does not matter).
+// Plugin registers layered redaction on tools/execute, tools/post-execute,
+// agent/response and llm/stream, and provides *Service under ServiceKey.
+// It prepends middlewares and redacts on the way out, so it sees the final
+// output of every other listener. Uses the `credentials` service when present
+// (looked up per call, so load order does not matter).
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/redact",
 	Optional:    []string{"credentials"},
-	Description: "Redacts secrets from tool results, streams and logs.",
+	Description: "Redacts known Vault secrets everywhere and optional token patterns on tool outputs.",
 	Apply: func(c *kernel.Context) error {
+		cfg, err := kernel.Decode[Config](c)
+		if err != nil {
+			return err
+		}
 		var cache setCache
 		secrets := func() *secretSet {
 			if src, ok := kernel.Lookup[SecretSource](c, "credentials"); ok {
@@ -614,28 +853,55 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return emptySet
 		}
+		svc := &Service{cfg: cfg, secrets: secrets}
+		if err := c.Provide(ServiceKey, svc); err != nil {
+			return err
+		}
 		addSource(c, secrets)
+
+		// Propagate *Service into tool Execute contexts so toolsbasic/subagent
+		// pre-slice redaction (ClipOutputContext) respects this host's config.
+		tools.ExecuteHook.Prepend(c, func(ctx context.Context, call tools.Call, next kernel.Next[tools.Call, tools.Result]) (tools.Result, error) {
+			return next(withService(ctx, svc), call)
+		})
+
 		tools.PostExecute.Prepend(c, func(ctx context.Context, e tools.Execution, next kernel.Next[tools.Execution, tools.Result]) (tools.Result, error) {
+			usePatterns := svc.ShouldRedactToolPatterns(ctx)
 			r, err := next(ctx, e)
 			if err != nil {
 				// The registry would fall back to the unredacted
 				// e.Result on error: return a redacted copy instead.
 				c.Log().Warn("post-execute failed; redacting original result", "err", Diagnostic(err.Error()))
-				return redactResult(e.Result, secrets()), nil
+				return redactResult(e.Result, secrets(), usePatterns), nil
 			}
-			return redactResult(r, secrets()), nil
+			return redactResult(r, secrets(), usePatterns), nil
 		})
+
 		agentloop.Response.Prepend(c, func(ctx context.Context, r llm.Response, next kernel.Next[llm.Response, llm.Response]) (llm.Response, error) {
+			usePatterns := cfg.RedactStreamPatterns
 			out, err := next(ctx, r)
 			if err != nil {
-				return redactResponse(r, secrets()), err
+				return redactResponse(r, secrets(), usePatterns), err
 			}
-			return redactResponse(out, secrets()), nil
+			return redactResponse(out, secrets(), usePatterns), nil
 		})
+
 		sr := newStreamRedactor()
 		llm.StreamChunk.Prepend(c, func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
 			s := secrets()
-			flushed, ch := sr.process(ctx, ch, s)
+			usePatterns := cfg.RedactStreamPatterns
+			// Zero-buffering / zero-latency pass-through when stream patterns
+			// are disabled, no known Vault secrets exist, and no prior
+			// holdback state is active.
+			if !usePatterns && len(s.vals) == 0 && sr.active.Load() == 0 {
+				in := ch.Text
+				out, err := next(ctx, ch)
+				if out.Text != in {
+					out.Text = secrets().scrubKnown(out.Text)
+				}
+				return out, err
+			}
+			flushed, ch := sr.process(ctx, ch, s, usePatterns)
 			if flushed != nil && flushed.Text != "" {
 				flushFn, hasFlush := llm.StreamFlush(ctx)
 				if !hasFlush || flushFn != nil {
@@ -645,7 +911,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						return fOut, err
 					}
 					if fOut.Text != fIn {
-						fOut.Text = s.redact(fOut.Text)
+						fOut.Text = secrets().redactWithMode(fOut.Text, usePatterns)
 					}
 					if flushFn != nil && fOut.Text != "" {
 						flushFn(fOut)
@@ -656,7 +922,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			out, err := next(ctx, ch)
 			// text no later listener changed is already redacted
 			if out.Text != in {
-				out.Text = s.redact(out.Text)
+				out.Text = secrets().redactWithMode(out.Text, usePatterns)
 			}
 			return out, err
 		})

@@ -117,7 +117,11 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "credentials", Name: "@crewbase/credentials", Config: map[string]any{"root": "${root}"}},
 	// Settings › 网络代理: every outbound connection after this point follows it
 	{ID: "proxy", Name: "@crewbase/proxy", Config: map[string]any{"dir": "${root}"}},
-	{ID: "redact", Name: "@crewbase/redact"},
+	// Exact known Vault secret scrubbing is always active across streams,
+	// tool outputs, spilled files, and IM delivery; broad regex patterns are
+	// off by default on model streams (to avoid mangling code examples) and
+	// on by default on cloud tool outputs (skipped for pure local models).
+	{ID: "redact", Name: "@crewbase/redact", Config: map[string]any{"redactStreamPatterns": false, "redactToolPatterns": true}},
 	{ID: "llm", Name: "@crewbase/llm"},
 	// Local models; API providers (llm-openai / llm-anthropic / llm-gemini)
 	// are added by the user ("add provider"), which writes a patch entry.
