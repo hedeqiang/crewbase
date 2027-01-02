@@ -39,21 +39,23 @@ func IsLocalModel(ctx context.Context) bool {
 }
 
 // isPureLocalModel reports whether ref and every configured fallback model on
-// agent a resolve to a local adapter (Kind() == "local"). If any configured
-// fallback is non-local (API or gateway), tool results recorded in the session
-// could still be sent to a cloud provider on failover, so it returns false.
+// agent a resolve to a local adapter (Kind() == "local"). Fails closed when a
+// is nil or has no explicitly configured models, or when any configured
+// fallback is non-local (API or gateway), so tool results recorded in the
+// session cannot leak to a cloud provider on failover.
 func (l *loop) isPureLocalModel(a *agent.Agent, ref llm.ModelRef) bool {
-	if l.llms == nil || ref.Provider == "" {
+	if l.llms == nil || ref.Provider == "" || a == nil {
+		return false
+	}
+	models := a.Spec().Models
+	if len(models) == 0 {
 		return false
 	}
 	ad, ok := l.llms.Get(ref.Provider)
 	if !ok || ad.Kind() != "local" {
 		return false
 	}
-	if a == nil {
-		return true
-	}
-	for _, m := range a.Spec().Models {
+	for _, m := range models {
 		if m.Provider == ref.Provider {
 			continue
 		}

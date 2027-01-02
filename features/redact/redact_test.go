@@ -1167,3 +1167,48 @@ func TestAgentLoopLocalVsMixedFailoverToolPatternPolicy(t *testing.T) {
 		t.Fatalf("cloud agent must redact both vault and pattern secrets: %q", cloudOut)
 	}
 }
+
+func TestStreamHotReloadFromZeroSecretsToExactSplitScrub(t *testing.T) {
+	h, _, _, creds := setup(t)
+	pass := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil }
+
+	// Phase 1: 0 known secrets -> zero-buffering pass-through (even for regex-shaped tails).
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	for _, sample := range []string{"Consider Bear", "example sk-proj-1234567890abcdef"} {
+		out, err := llm.StreamChunk.Run(h, ctx1, llm.Chunk{Type: "text", Text: sample}, pass)
+		if err != nil || out.Text != sample {
+			t.Fatalf("phase 1 zero-secret pass-through failed for %q: got %q err=%v", sample, out.Text, err)
+		}
+	}
+
+	// Phase 2: Dynamically add a new secret to credentials.Service at runtime.
+	const hotSecret = "hot-reloaded-vault-secret-987654"
+	if err := creds.Set("mem:hot", hotSecret); err != nil {
+		t.Fatal(err)
+	}
+
+	// Phase 3: Immediately stream the newly added secret split across chunks ->
+	// must trigger exact cross-chunk holdback and scrub without restarting,
+	// while non-vault example keys continue to pass through untouched.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	var emitted strings.Builder
+	for _, ch := range []llm.Chunk{
+		{Type: "text", Text: "example sk-proj-1234567890abcdef lead hot-reloaded-"},
+		{Type: "text", Text: "vault-secret-987654 tail"},
+		{Type: "done"},
+	} {
+		out, err := llm.StreamChunk.Run(h, ctx2, ch, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Type == "text" {
+			emitted.WriteString(out.Text)
+		}
+	}
+	want := "example sk-proj-1234567890abcdef lead [redacted] tail"
+	if emitted.String() != want {
+		t.Fatalf("phase 3 hot-reload split scrub mismatch:\ngot:  %q\nwant: %q", emitted.String(), want)
+	}
+}

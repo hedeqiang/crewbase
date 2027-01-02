@@ -237,6 +237,13 @@ func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts [
 }
 
 func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
+	if len(j.Parts) > 0 {
+		parts := make([]string, len(j.Parts))
+		for i, p := range j.Parts {
+			parts[i] = g.scrubOutboundKnown(p)
+		}
+		j.Parts = parts
+	}
 	if j.Brief != nil {
 		j.Unsent = true
 		if err := g.checkpoint(j); err != nil {

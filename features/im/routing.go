@@ -446,6 +446,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 			text = "本次任务没有返回可发送的内容，请在桌面查看。"
 		}
 	}
+	text = g.scrubOutboundKnown(text)
 	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay), atts, sc, e.Input, completed)
 }
 

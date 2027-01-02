@@ -177,6 +177,7 @@ func (g *Gateway) onStreamChunk(e agentloop.StreamEvent) {
 	agentName := sc.agentName
 	sc.mu.Unlock()
 
+	preview = g.scrubOutboundKnown(preview)
 	if len([]rune(preview)) > MaxRelay-24 {
 		preview = string([]rune(preview)[:MaxRelay-24]) + "…"
 	}

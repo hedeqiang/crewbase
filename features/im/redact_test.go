@@ -25,8 +25,10 @@ func TestOutboundIMProtectsVaultSecretsAndPreservesCodeExamples(t *testing.T) {
 	)
 
 	t.Run("group_post_edit_and_reply_with_redact_plugin", func(t *testing.T) {
+		vaultDir := filepath.Join(t.TempDir(), credentials.VaultDir)
+		stateDir := t.TempDir()
 		e := imtest.New(t)
-		v, err := credentials.OpenVault(filepath.Join(t.TempDir(), credentials.VaultDir))
+		v, err := credentials.OpenVault(vaultDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +44,7 @@ func TestOutboundIMProtectsVaultSecretsAndPreservesCodeExamples(t *testing.T) {
 			"channel":      "C-group",
 			"allowUsers":   []string{"u-ada"},
 			"relayReplies": true,
-			"stateDir":     t.TempDir(),
+			"stateDir":     stateDir,
 		})
 
 		// 1. Direct Post to group chat: known Vault secret is scrubbed, code examples stay intact.
@@ -93,10 +95,12 @@ func TestOutboundIMProtectsVaultSecretsAndPreservesCodeExamples(t *testing.T) {
 	})
 
 	t.Run("credentials_only_and_text_attachment_upload", func(t *testing.T) {
+		vaultDir := filepath.Join(t.TempDir(), credentials.VaultDir)
+		stateDir := t.TempDir()
 		e := imtest.New(t)
 		// Test WITHOUT redact.Plugin loaded to ensure IM outbound still
 		// protects known Vault secrets directly via credentials.Service.
-		v, err := credentials.OpenVault(filepath.Join(t.TempDir(), credentials.VaultDir))
+		v, err := credentials.OpenVault(vaultDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +116,7 @@ func TestOutboundIMProtectsVaultSecretsAndPreservesCodeExamples(t *testing.T) {
 			DefaultAgent:  a.ID(),
 			AllowUsers:    []string{"u-ada"},
 			RelayReplies:  true,
-			StateDir:      t.TempDir(),
+			StateDir:      stateDir,
 			RatePerMinute: 6000,
 		}
 		g, err := im.Start(e.Host.Root(), "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
@@ -169,4 +173,148 @@ func TestOutboundIMProtectsVaultSecretsAndPreservesCodeExamples(t *testing.T) {
 			t.Fatalf("example key falsely redacted in text attachment: %q", gotAtt)
 		}
 	})
+}
+
+func TestOutboundIMSplitReplyScrubsVaultSecretAcrossMaxRelayBoundary(t *testing.T) {
+	vaultDir := filepath.Join(t.TempDir(), credentials.VaultDir)
+	stateDir := t.TempDir()
+	e := imtest.New(t)
+	v, err := credentials.OpenVault(vaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Creds.UseVault(v)
+
+	const (
+		pemBodyLine1 = "MIIEowIBAAKCAQEAVaultSplitBoundaryLineOne1111111111"
+		pemBodyLine2 = "SecondLineAcrossMaxRelayBoundaryVaultKey2222222222=="
+		exampleKey   = "sk-proj-splitreplyexamplekey1234567890"
+	)
+	vaultPEM := "-----BEGIN RSA PRIVATE KEY-----\n" + pemBodyLine1 + "\n" + pemBodyLine2 + "\n-----END RSA PRIVATE KEY-----"
+	if err := e.Creds.Set("vault:crewbase/prod_pem", vaultPEM); err != nil {
+		t.Fatal(err)
+	}
+
+	a := e.Agent("Kai")
+	f, g := start(t, e, map[string]any{
+		"channel":       "C-group",
+		"defaultAgent":  a.ID(),
+		"allowUsers":    []string{"u-ada"},
+		"relayReplies":  true,
+		"stateDir":      stateDir,
+		"ratePerMinute": 6000,
+	})
+
+	g.Message(context.Background(), im.Inbound{
+		User: im.User{ID: "u-ada"}, Chat: "C-group", MessageID: "m-split", Direct: true, Text: "show long output",
+	})
+	in, ok := a.Claim()
+	if !ok {
+		t.Fatal("expected claimed input")
+	}
+
+	// Place the multi-line Vault PEM right across the im.MaxRelay (2950) split boundary
+	// so splitting before scrubbing would sever the secret and leak raw fragments.
+	prefix := "Example: " + exampleKey + "\n" + strings.Repeat("a", im.MaxRelay-len("Example: "+exampleKey+"\n")-45)
+	suffix := "\n" + strings.Repeat("b", 600)
+	fullReply := prefix + vaultPEM + suffix
+
+	e.EndTurn(a, in, fullReply)
+
+	imtest.Eventually(t, func() bool {
+		return len(f.Posts()) >= 2
+	})
+	var joined strings.Builder
+	for _, p := range f.Posts() {
+		if strings.Contains(p.Msg.Body, pemBodyLine1) || strings.Contains(p.Msg.Body, pemBodyLine2) {
+			t.Fatalf("vault PEM fragment leaked across MaxRelay split: %q", p.Msg.Body)
+		}
+		joined.WriteString(p.Msg.Body)
+	}
+	got := joined.String()
+	if !strings.Contains(got, "[redacted]") {
+		t.Fatalf("expected [redacted] marker in split IM reply: %q", got)
+	}
+	if !strings.Contains(got, exampleKey) {
+		t.Fatalf("example code key was falsely redacted in split IM reply")
+	}
+}
+
+func TestOutboundIMStreamPreviewScrubsVaultSecretAcrossTruncateBoundary(t *testing.T) {
+	vaultDir := filepath.Join(t.TempDir(), credentials.VaultDir)
+	stateDir := t.TempDir()
+	e := imtest.New(t)
+	v, err := credentials.OpenVault(vaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Creds.UseVault(v)
+
+	const (
+		vaultHead  = "VAULT_PREVIEW_SECRET_HEAD_1111111111"
+		vaultTail  = "VAULT_PREVIEW_SECRET_TAIL_2222222222"
+		exampleKey = "sk-proj-streampreviewexample1234567890"
+	)
+	vaultSecret := vaultHead + "\n" + vaultTail
+	if err := e.Creds.Set("vault:crewbase/stream_preview_secret", vaultSecret); err != nil {
+		t.Fatal(err)
+	}
+
+	a := e.Agent("Kai")
+	tr := &streamMediaTransport{}
+	cfg := im.Config{
+		Channel:       "C-group",
+		DefaultAgent:  a.ID(),
+		AllowUsers:    []string{"u-ada"},
+		RelayReplies:  true,
+		StateDir:      stateDir,
+		RatePerMinute: 6000,
+	}
+	g, err := im.Start(e.Host.Root(), "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	g.Message(context.Background(), im.Inbound{
+		User: im.User{ID: "u-ada"}, Chat: "C-group", MessageID: "m-stream", Direct: true, Text: "stream reply",
+	})
+	in, ok := a.Claim()
+	if !ok {
+		t.Fatal("expected claimed input")
+	}
+	ss, err := kernel.Use[*session.Store](e.Host.Root(), session.ServiceKey).Get(in.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate turn start and emit a streaming chunk whose Vault secret straddles
+	// the MaxRelay-24 preview truncation boundary.
+	d := kernel.For(e.Host.Root(), a.ID())
+	agentloop.TurnStarted.Emit(d, agentloop.TurnStartEvent{Agent: a, Session: ss, Input: in})
+	headPrefix := "Example: " + exampleKey + "\n" + strings.Repeat("x", im.MaxRelay-24-len("Example: "+exampleKey+"\n")-len(vaultHead)+8)
+	chunkText := headPrefix + vaultSecret + "\ntrailing"
+	agentloop.Stream.Emit(d, agentloop.StreamEvent{
+		Agent:   a.ID(),
+		Session: ss.ID(),
+		Chunk:   llm.Chunk{Type: "text", Text: chunkText},
+	})
+
+	imtest.Eventually(t, func() bool {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		return len(tr.edits) > 0
+	})
+	tr.mu.Lock()
+	previewBody := tr.edits[0].Body
+	tr.mu.Unlock()
+
+	if strings.Contains(previewBody, vaultHead) || strings.Contains(previewBody, vaultTail) {
+		t.Fatalf("vault secret fragment leaked in truncated stream preview: %q", previewBody)
+	}
+	if !strings.Contains(previewBody, "[redacted]") {
+		t.Fatalf("expected [redacted] in stream preview: %q", previewBody)
+	}
+	if !strings.Contains(previewBody, exampleKey) {
+		t.Fatalf("example code key was falsely redacted in stream preview")
+	}
 }
