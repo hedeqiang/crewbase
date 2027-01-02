@@ -10,6 +10,7 @@ import {
   uniqueName,
   validateSecretName,
 } from "../src/lib/secretDetect.ts";
+import { mayContainSecret } from "../src/lib/secretFastCheck.ts";
 
 // Construct synthetic test fixtures dynamically so no commit contains literal secret patterns.
 const synth = (...parts: string[]) => parts.join("");
@@ -253,5 +254,102 @@ describe("secretDetect", () => {
     assert.equal(maskSecret("short"), "••••");
     assert.equal(maskSecret(synth("sk", "-proj-", "8Kj2mN9pQ4rS7tU1vW3xY5zA6bC0dE4f9a")), "sk-proj-…4f9a");
     assert.equal(maskSecret(synth("ghp", "_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")), "ghp_…q7R8");
+  });
+
+  it("detects JSON-quoted secret keys, common *_TOKEN names, JSON-escaped PEM keys, and single-dot two-part credentials", () => {
+    const jsonApiKey = synth("9f8e7d6c5b4a3210", "fedcba9876543210");
+    const botTok = synth("7kLm9nP2qR4sT6uV", "8wX0yZ3aB5cD7eF9");
+    const refreshTok = synth("rf9aB2cD4eF6gH8i", "J0kL2mN4oP6qR8sT");
+    const sessionTok = synth("st1uV3wX5yZ7aB9c", "D1eF3gH5iJ7kL9mN");
+    const twoPart = synth("ak9f8e7d", ".", "3b2a1c9d8e7f6a5b4c3d");
+    const escapedPem = [
+      synth("-----BEGIN ", "PRIVATE KEY-----"),
+      "MIIEowIBAAKCAQEA7V5k9mN2pQ4rS7tU1vW3xY5zA6bC0dE4f9aB1cD2eF3gH4iJ5",
+      "kL6mN7oP8qR9sT0uV1wX2yZ3aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3uV4wX5yZ6A",
+      synth("-----END ", "PRIVATE KEY-----"),
+    ].join("\\n");
+
+    const jsonDoc = JSON.stringify({
+      api_key: jsonApiKey,
+      cloudflare_api_token: botTok,
+      refresh_token: refreshTok,
+      session_token: sessionTok,
+      client_secret: twoPart,
+    });
+    const rawWithPem = `{"private_key": "${escapedPem}\\n"}`;
+
+    const foundJson = detectSecrets(jsonDoc);
+    assert.equal(foundJson.length, 5);
+    assert.equal(foundJson[0].value, jsonApiKey);
+    assert.equal(foundJson[0].suggestedName, "api_key");
+    assert.equal(foundJson[1].value, botTok);
+    assert.equal(foundJson[1].suggestedName, "cloudflare_api_token");
+    assert.equal(foundJson[2].value, refreshTok);
+    assert.equal(foundJson[2].suggestedName, "refresh_token");
+    assert.equal(foundJson[3].value, sessionTok);
+    assert.equal(foundJson[3].suggestedName, "session_token");
+    assert.equal(foundJson[4].value, twoPart);
+    assert.equal(foundJson[4].suggestedName, "client_secret");
+
+    const foundPem = detectSecrets(rawWithPem);
+    assert.equal(foundPem.length, 1);
+    assert.equal(foundPem[0].kind, "pem_private_key");
+    assert.equal(foundPem[0].value, escapedPem);
+
+    // Non-secret dotted identifiers and paths remain ignored
+    assert.deepEqual(detectSecrets("API_KEY=process.env.OPENAI_API_KEY"), []);
+    assert.deepEqual(detectSecrets("BOT_TOKEN=myService.getBotTokenValue"), []);
+    assert.deepEqual(detectSecrets("SESSION_TOKEN=report.20260101120000"), []);
+  });
+
+  it("maintains strict superset invariant: mayContainSecret is true for every positive secretDetect sample", () => {
+    const awsSecret = synth("wJalrXUtnFEMI/", "K7MDENG/", "bPxRfiCYz9K3M8pQ2r");
+    const genericSecret = synth("9kLm2nO4pQ6r", "S8tU0vW2xY4z");
+    const jsonVal = synth("9f8e7d6c5b4a3210", "fedcba9876543210");
+    const twoPart = synth("ak9f8e7d", ".", "3b2a1c9d8e7f6a5b4c3d");
+    const bearerJwt = [
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+      "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+      "dozjgNryP4J3jVmNHl0w5N",
+    ].join(".");
+    const escapedPem = [
+      synth("-----BEGIN ", "PRIVATE KEY-----"),
+      "MIIEowIBAAKCAQEA7V5k9mN2pQ4rS7tU1vW3xY5zA6bC0dE4f9aB1cD2eF3gH4iJ5",
+      "kL6mN7oP8qR9sT0uV1wX2yZ3aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3uV4wX5yZ6A",
+      synth("-----END ", "PRIVATE KEY-----"),
+    ].join("\\n");
+
+    const positiveSamples = [
+      `AWS_SECRET_ACCESS_KEY=${awsSecret}`,
+      `SECRET_KEY=${genericSecret}`,
+      `{"secret_key": "${jsonVal}"}`,
+      `{"secret_access_key": "${awsSecret}"}`,
+      `{"secretKey": "${jsonVal}"}`,
+      `{"api_key": "${jsonVal}"}`,
+      `{"client_secret": "${twoPart}"}`,
+      `{"password": "${genericSecret}"}`,
+      `CLOUDFLARE_API_TOKEN=${genericSecret}`,
+      `TELEGRAM_BOT_TOKEN=${genericSecret}`,
+      `REFRESH_TOKEN=${genericSecret}`,
+      `SESSION_TOKEN=${genericSecret}`,
+      `ENCRYPT_KEY=${genericSecret}`,
+      `PRIVATE_KEY=${genericSecret}`,
+      `Authorization: Bearer ${bearerJwt}`,
+      synth("sk", "-proj-", "8Kj2mN9pQ4rS7tU1vW3xY5zA6bC0dE4f9a"),
+      synth("sk", "-ant-api03-", "9Lm2nO4pQ6rS8tU0vW2xY4zA6bC8dE0fG2h"),
+      synth("ghp", "_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      synth("github", "_pat_", "11ABCDEFG0123456789_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"),
+      synth("AKIA", "47CR2N8Q9X5M7K2P"),
+      synth("AIza", "SyB9kLmNoPqRsTuVwXyZ0123456789aBcDe"),
+      synth("cbd", "_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      ["rk", "live", "51N9kLmNoPqRsTuVwXyZ0123456789"].join("_"),
+      ["xoxb", "123456789012", "1234567890123", "aBcDeFgHiJkLmNoPqRsTuVwX"].join("-"),
+      `{"private_key": "${escapedPem}\\n"}`,
+    ];
+
+    for (const sample of positiveSamples) {
+      assert.equal(mayContainSecret(sample), true, `mayContainSecret missed positive sample: ${sample}`);
+      assert.ok(detectSecrets(sample).length > 0, `detectSecrets missed positive sample: ${sample}`);
+    }
   });
 });

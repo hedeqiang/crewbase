@@ -45,6 +45,7 @@ export default [
   ["ach.openHall", "进入成就殿堂", "Open Achievements Hall"],
   ["ach.openAgentHall", "查看它的全部勋章", "View all badges for this agent"],
   ["ach.loadFailed", "成就加载失败", "Failed to load achievements"],
+  ["ach.backToAll", "返回全部成就", "Back to all achievements"],
   ["ach.emptyFilter", "当前筛选下没有匹配的勋章", "No badges match the current filters"],
   ["ach.almostTitle", "即将升阶", "Almost there"],
   ["ach.almostSub", "再推一把", "One more push"],

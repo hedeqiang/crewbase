@@ -695,3 +695,118 @@ func TestBuiltinBrowserChromeHandoffBannerAndButton(t *testing.T) {
 		t.Fatalf("untracked reactive reads with OAuth banner: %v", u)
 	}
 }
+
+func TestBuiltinBrowserCloseLastAgentTabReleasesTakeoverAndWakesLoad(t *testing.T) {
+	states := make(chan browser.State, 4)
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, func(st browser.State) {
+		states <- st
+	})
+	defer sb.closeListeners()
+	sb.onUIFn = func(fn func()) { fn() }
+
+	loadCh := make(chan struct{})
+	sb.tabs = []*builtinTab{
+		{
+			id:       "tab-1",
+			owner:    "agent",
+			agentID:  "nova",
+			url:      "https://example.com",
+			title:    "Example",
+			loadDone: loadCh,
+		},
+	}
+	sb.agentTabs["nova"] = "tab-1"
+	sb.active = "tab-1"
+	sb.stepLabels["nova"] = "waiting:please sign in"
+	if _, err := sb.ctl.Begin("nova", "desktop"); err != nil {
+		t.Fatalf("ctl.Begin: %v", err)
+	}
+	sb.setPanelOpen(true)
+	if !sb.SidePanelOpen() {
+		t.Fatal("expected SidePanelOpen to be true")
+	}
+
+	sb.closeTabByUser("tab-1")
+
+	select {
+	case <-loadCh:
+	default:
+		t.Fatal("expected closing tab to close loadDone channel")
+	}
+	if holder, _ := sb.ctl.Holder("nova"); holder != "" {
+		t.Fatalf("expected takeover lock released, still held by %q", holder)
+	}
+	sb.mu.Lock()
+	_, hasLabel := sb.stepLabels["nova"]
+	sb.mu.Unlock()
+	if hasLabel {
+		t.Fatal("expected stepLabels cleared when last agent tab closes")
+	}
+	if sb.SidePanelOpen() {
+		t.Fatal("expected SidePanelOpen false after last tab closes")
+	}
+	select {
+	case st := <-states:
+		if st.Running || st.TakenOverBy != "" {
+			t.Fatalf("expected Running=false and TakenOverBy='', got %+v", st)
+		}
+	default:
+		t.Fatal("expected state change broadcast on closeTabByUser")
+	}
+}
+
+func TestBuiltinBrowserPerTabModeIsolation(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	sb.onUIFn = func(fn func()) { fn() }
+
+	t1 := &builtinTab{id: "t1", owner: "agent", agentID: "a1", url: "https://a.example", title: "A"}
+	t2 := &builtinTab{id: "t2", owner: "agent", agentID: "a2", url: "https://b.example", title: "B"}
+	t3 := &builtinTab{id: "t3", owner: "user", url: "https://c.example", title: "C"}
+	sb.tabs = []*builtinTab{t1, t2, t3}
+	sb.active = "t3"
+	sb.stepLabels["a1"] = "waiting:login"
+	if _, err := sb.ctl.Begin("a2", "desktop"); err != nil {
+		t.Fatalf("ctl.Begin: %v", err)
+	}
+	sb.syncUI()
+
+	if got := t1.mode.Peek(); got != "waiting" {
+		t.Fatalf("t1.mode = %q, want waiting", got)
+	}
+	if got := t2.mode.Peek(); got != "takeover" {
+		t.Fatalf("t2.mode = %q, want takeover", got)
+	}
+	if got := sb.bannerMode.Peek(); got != "" {
+		t.Fatalf("bannerMode on user tab = %q, want empty", got)
+	}
+}
+
+func TestBuiltinBrowserPendingPopupsPruningAndFiltering(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+
+	now := time.Now()
+	sb.mu.Lock()
+	sb.pendingPopups = []*popupCtx{
+		{owner: "user", createdAt: now.Add(-pendingPopupTTL - time.Second)},
+		{owner: "agent", agentID: "nova", createdAt: now},
+	}
+	sb.mu.Unlock()
+
+	// nil / non-popup window must not consume pendingPopups.
+	sb.handleWindowCreated(nil)
+
+	sb.mu.Lock()
+	sb.prunePendingPopupsLocked(now)
+	remaining := len(sb.pendingPopups)
+	var agentID string
+	if remaining == 1 {
+		agentID = sb.pendingPopups[0].agentID
+	}
+	sb.mu.Unlock()
+
+	if remaining != 1 || agentID != "nova" {
+		t.Fatalf("remaining pendingPopups = %d (agent=%q), want 1 (agent=nova)", remaining, agentID)
+	}
+}

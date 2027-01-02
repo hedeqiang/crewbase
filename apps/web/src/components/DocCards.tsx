@@ -8,7 +8,7 @@ import { SidebarIcon } from "./SidebarIcon";
 import { API, openExternal, type DocPageCard } from "../api";
 import { t } from "../i18n";
 import { ago } from "../format";
-import { docsEmbeddable, getState, isDocsLink, openDocs } from "../store";
+import { docsEmbeddable, getState, isDocsLink, openDocs, useStore } from "../store";
 import { FeedCtx } from "./MsgExtras";
 import { Markdown } from "./Markdown";
 import { errMsg } from "../lib/errors";
@@ -38,8 +38,8 @@ export function docPageLinks(text: string): string[] {
 
 // a card read a moment ago is not read again (several answers link one page)
 const CACHE_MAX = 200;
-const cache = new Map<string, { at: number; card: DocPageCard | null; err?: string }>();
-function setDocCache(url: string, v: { at: number; card: DocPageCard | null; err?: string }) {
+const cache = new Map<string, { at: number; card: DocPageCard | null; err?: string; forbidden?: boolean }>();
+function setDocCache(url: string, v: { at: number; card: DocPageCard | null; err?: string; forbidden?: boolean }) {
   if (!cache.has(url) && cache.size >= CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
@@ -50,7 +50,10 @@ function setDocCache(url: string, v: { at: number; card: DocPageCard | null; err
 export function DocCards({ text }: { text: string }) {
   const ctx = useContext(FeedCtx);
   const connected = !!(ctx ? ctx.agentDocs : getState().agentDocs);
-  if (!connected) return null;
+  const tier = ctx ? ctx.tier : getState().tier;
+  const me = useStore((s) => s.me);
+  if (!connected || tier === "viewer") return null;
+  if (tier !== "desktop" && (!me || (me.role !== "owner" && me.role !== "admin"))) return null;
   const links = docPageLinks(text);
   if (!links.length) return null;
   return (
@@ -79,7 +82,10 @@ function DocCard({ url }: { url: string }) {
         if (live) setState(v);
       },
       (e) => {
-        const v = { at: Date.now(), card: null, err: e?.status === 404 ? t("dcard.gone") : errMsg(e) };
+        const forbidden = e?.status === 403;
+        const v = forbidden
+          ? { at: Date.now(), card: null, forbidden: true }
+          : { at: Date.now(), card: null, err: e?.status === 404 ? t("dcard.gone") : errMsg(e) };
         setDocCache(url, v);
         if (live) setState(v);
       },
@@ -95,15 +101,18 @@ function DocCard({ url }: { url: string }) {
   const card = state?.card;
   const artifact = card?.kind === "artifact";
   const Icon = artifact ? Shapes : FileText;
+  if (state?.forbidden) return null;
   if (state && !card)
     return (
       <div className="doccard bad">
         <FileText size={14} />
         <span className="small muted">{state.err}</span>
         <span className="sp" />
-        <button className="ix" type="button" title={t("ad.open")} aria-label={t("ad.open")} onClick={() => openExternal(url)}>
-          <ExternalLink size={13} />
-        </button>
+        {reachable && (
+          <button className="ix" type="button" title={t("ad.open")} aria-label={t("ad.open")} onClick={() => openExternal(url)}>
+            <ExternalLink size={13} />
+          </button>
+        )}
       </div>
     );
   const md = (card?.markdown ?? "").replace(/⟦[^⟧]*⟧\s?/g, "").trim();

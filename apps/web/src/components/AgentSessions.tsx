@@ -1,15 +1,17 @@
 import { Activity, ChevronDown, ChevronRight, MessageSquare, MoreHorizontal, Trash2 } from "lucide-react";
-import { useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { API, type AgentView } from "../api";
 import { listTime, statusLabel } from "../format";
 import { t } from "../i18n";
 import { workElsewhere } from "../lib/agentActivity";
+import { lazyRetry } from "../lib/chunks";
 import { imRow, imRows } from "../lib/imSessions";
 import { forgetIMSession, openAgentWork, openSession, refreshSessions, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Popover, useMenu } from "./Popover";
 import { Avatar } from "./Avatar";
-import { ImMark } from "./ImMark";
+
+const ImMark = lazyRetry(() => import("./ImMark").then((m) => ({ default: m.ImMark })));
 
 type IMRow = ReturnType<typeof imRow>;
 
@@ -67,7 +69,9 @@ function IMAvatar({ agent, row }: { agent: AgentView; row: IMRow }) {
   return (
     <span className="im-agent-avatar">
       {avatar}
-      <ImMark platform={row.provider} label={row.brand} size={12} />
+      <Suspense fallback={null}>
+        <ImMark platform={row.provider} label={row.brand} size={12} />
+      </Suspense>
     </span>
   );
 }

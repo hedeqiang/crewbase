@@ -12,6 +12,7 @@ const KEYS = ["Enter", "Tab", "Backspace", "Escape"] as const;
 /** 浏览器接管卡 (docs/03 §6 4.4): take over → frame view → hand back. */
 export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: string }) {
   const st = useStore((s) => s.browser[agent.id]);
+  const viewer = useStore((s) => s.tier === "viewer");
   const [busy, setBusy] = useState(false);
   const [other, setOther] = useState(false);
   // this client runs where a desktop window would open (local desktop only)
@@ -37,7 +38,18 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
 
   // The server says whether the takeover is ours (same caller identity).
   const held = !!st?.takenOverBy;
-  const active = held && (st?.mine ?? !other);
+  const active = !viewer && held && (st?.mine ?? !other);
+
+  const handleForbidden = useCallback(() => {
+    setOther(true);
+    setState((s) => {
+      const prev = s.browser[agent.id];
+      return prev ? { browser: { ...s.browser, [agent.id]: { ...prev, mine: false } } } : {};
+    });
+    API.browser(agent.id)
+      .then((b) => setState((s) => ({ browser: { ...s.browser, [agent.id]: b } })))
+      .catch(() => {});
+  }, [agent.id]);
 
   const takeover = async () => {
     setBusy(true);
@@ -59,7 +71,7 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
         }
       }
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403) setOther(true);
+      if (e instanceof ApiError && e.status === 403) handleForbidden();
       toast(t("br.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
@@ -139,11 +151,11 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
             {t("br.window")}
           </p>
         ) : (
-          <FrameView agentId={agent.id} onForbidden={() => setOther(true)} />
+          <FrameView agentId={agent.id} onForbidden={handleForbidden} />
         )
       ) : (
         <p className="small" style={{ margin: "8px 0 0" }}>
-          {other ? t("br.other") : t("br.privacy")}
+          {viewer ? t("br.viewerNote") : other && held ? t("br.other") : t("br.privacy")}
         </p>
       )}
       <div className="acts">
@@ -189,11 +201,13 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
           </>
         ) : (
           <>
-            <button className="btn pri" type="button" disabled={busy} onClick={takeover}>
-              <Hand size={13} />
-              {t("br.takeover")}
-            </button>
-            {(chromeAvail || st?.chromeAvailable) && st?.engine === "builtin" && (
+            {!viewer && (
+              <button className="btn pri" type="button" disabled={busy} onClick={takeover}>
+                <Hand size={13} />
+                {t("br.takeover")}
+              </button>
+            )}
+            {!viewer && (chromeAvail || st?.chromeAvailable) && st?.engine === "builtin" && (
               <button className="btn ghost" type="button" disabled={busy} onClick={handoffChrome} title={t("brx.handoffChromeHint")}>
                 <AppWindow size={13} />
                 {t("brx.handoffChrome")}
@@ -213,6 +227,7 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
 
 /** Interactive Step Timeline & Keyframe Replay Inspector. */
 export function BrowserTimeline({ agentId }: { agentId: string }) {
+  const viewer = useStore((s) => s.tier === "viewer");
   const [steps, setSteps] = useState<BrowserStepRecord[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -268,14 +283,16 @@ export function BrowserTimeline({ agentId }: { agentId: string }) {
           <b>{cur.summary || cur.action}</b>
           {cur.durationMs > 0 && <span className="muted"> · {cur.durationMs}ms</span>}
         </span>
-        <button
-          className="ix"
-          type="button"
-          title={t("br.timelineClear")}
-          onClick={() => void API.clearBrowserTimeline(agentId).then(() => (setSteps([]), setPlaying(false)), toastError)}
-        >
-          <Trash2 size={13} />
-        </button>
+        {!viewer && (
+          <button
+            className="ix"
+            type="button"
+            title={t("br.timelineClear")}
+            onClick={() => void API.clearBrowserTimeline(agentId).then(() => (setSteps([]), setPlaying(false)), toastError)}
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
       </div>
       {cur.hasFrame && (
         <div className="brtl-stage">
@@ -315,11 +332,13 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
   // Prefer real-time 15-30fps WebSocket Screencast; gracefully fall back to HTTP polling.
   useEffect(() => {
     let stop = false;
+    let polling = false;
     let timer: number | undefined;
     let ws: WebSocket | null = null;
 
     const startPolling = () => {
-      if (stop) return;
+      if (stop || polling) return;
+      polling = true;
       const tick = async () => {
         try {
           const s = await API.screenshotFrame(agentId);
@@ -336,8 +355,11 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
           if (!editing.current && s.url) setUrl(s.url);
         } catch (e) {
           if (stop) return;
-          if (e instanceof ApiError && e.status === 403) forbidden();
           setErr(errMsg(e));
+          if (e instanceof ApiError && e.status === 403) {
+            forbidden();
+            return;
+          }
         }
         if (!stop) timer = window.setTimeout(tick, 350);
       };
@@ -353,7 +375,16 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
       ws.onmessage = (ev) => {
         if (stop) return;
         try {
-          const msg = JSON.parse(String(ev.data)) as { type?: string; mime?: string; data?: string; width?: number; height?: number; url?: string };
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            code?: string;
+            message?: string;
+            mime?: string;
+            data?: string;
+            width?: number;
+            height?: number;
+            url?: string;
+          };
           if (msg.type === "frame" && msg.data) {
             const src = `data:${msg.mime || "image/jpeg"};base64,${msg.data}`;
             setShot((prev) => {
@@ -363,6 +394,13 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
             });
             setErr(null);
             if (!editing.current && msg.url) setUrl(msg.url);
+          } else if (msg.type === "error") {
+            const message = msg.message || t("br.failed", { error: msg.code || "error" });
+            setErr(message);
+            toast(message, "error");
+            if (msg.code === "forbidden" || msg.code === "conflict") {
+              forbidden();
+            }
           }
         } catch {
           /* ignore malformed frame */
@@ -371,14 +409,15 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
       ws.onerror = () => {
         if (!stop) {
           setLiveWS(false);
-          wsRef.current = null;
+          if (wsRef.current === ws) wsRef.current = null;
           startPolling();
         }
       };
       ws.onclose = () => {
-        if (!stop && wsRef.current === ws) {
+        if (!stop) {
           setLiveWS(false);
-          wsRef.current = null;
+          if (wsRef.current === ws) wsRef.current = null;
+          startPolling();
         }
       };
     } catch {

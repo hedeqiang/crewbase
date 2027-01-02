@@ -43,11 +43,33 @@ type builtinTab struct {
 	url      string
 	title    string
 	loading  bool
+	closed   bool
 	loadDone chan struct{}
 
 	// Only the UI thread publishes to these bindings.
 	caption ui.Signal[string]
 	busy    ui.Signal[bool]
+	mode    ui.Signal[string] // "" | "agent" | "waiting" | "takeover"
+}
+
+func (t *builtinTab) closeForDestroy() {
+	t.mu.Lock()
+	t.closed = true
+	t.loading = false
+	if t.loadDone != nil {
+		select {
+		case <-t.loadDone:
+		default:
+			close(t.loadDone)
+		}
+	}
+	t.mu.Unlock()
+}
+
+func (t *builtinTab) isClosed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
 }
 
 func (t *builtinTab) publish() {
@@ -99,25 +121,28 @@ type builtinBrowser struct {
 	bannerAg   *ui.Signal[string]
 	oauthHint  *ui.Signal[string] // non-empty when a WebView-blocked OAuth flow (e.g. Google) is detected
 
-	mu            sync.Mutex
-	uiQueued      bool
-	tabsDirty     bool
-	dirtyTab      *builtinTab
-	onUIFn        func(func()) // optional test hook overriding win.Update/RunOnMain
-	hasChrome     bool
-	handoffChrome func(agentID, rawURL string) error
-	nextTabSeq    atomic.Uint64
-	tabs          []*builtinTab
-	active        string
-	lastURLTab    string
-	lastURLVal    string
-	agentTabs     map[string]string            // agentID → active tab ID
-	filters       map[string]func(string) bool // agentID → host allowlist
-	stepLabels    map[string]string            // agentID → latest step pill
-	sessions      map[string]*mygo.Session     // sessionName → persistent session
-	pendingPopups []*popupCtx                  // FIFO queue for App.OnWindowCreated popup wiring
-	popups        map[*mygo.Window]struct{}    // open popup windows for cleanup on Chrome handoff
-	offWinCreated func()
+	mu             sync.Mutex
+	uiQueued       bool
+	tabsDirty      bool
+	dirtyTab       *builtinTab
+	panelOpenVal   bool
+	panelOpenDirty bool
+	bannerAgVal    string
+	onUIFn         func(func()) // optional test hook overriding win.Update/RunOnMain
+	hasChrome      bool
+	handoffChrome  func(agentID, rawURL string) error
+	nextTabSeq     atomic.Uint64
+	tabs           []*builtinTab
+	active         string
+	lastURLTab     string
+	lastURLVal     string
+	agentTabs      map[string]string            // agentID → active tab ID
+	filters        map[string]func(string) bool // agentID → host allowlist
+	stepLabels     map[string]string            // agentID → latest step pill
+	sessions       map[string]*mygo.Session     // sessionName → persistent session
+	pendingPopups  []*popupCtx                  // FIFO queue for App.OnWindowCreated popup wiring
+	popups         map[*mygo.Window]struct{}    // open popup windows for cleanup on Chrome handoff
+	offWinCreated  func()
 }
 
 func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State)) *builtinBrowser {
@@ -186,6 +211,33 @@ func (b *builtinBrowser) noteWebViewBlockedAuth(rawURL string) {
 	})
 }
 
+func (b *builtinBrowser) setPanelOpenOnUI(open bool) {
+	b.mu.Lock()
+	b.panelOpenVal = open
+	b.panelOpenDirty = false
+	b.mu.Unlock()
+	if b.panelOpen.Peek() != open {
+		b.panelOpen.Set(open)
+	}
+}
+
+func (b *builtinBrowser) setPanelOpen(open bool) {
+	b.mu.Lock()
+	b.panelOpenVal = open
+	b.panelOpenDirty = true
+	b.mu.Unlock()
+	b.onUI(func() {
+		b.mu.Lock()
+		want := b.panelOpenVal
+		syncOpen := b.panelOpenDirty
+		b.panelOpenDirty = false
+		b.mu.Unlock()
+		if syncOpen && b.panelOpen.Peek() != want {
+			b.panelOpen.Set(want)
+		}
+	})
+}
+
 func (b *builtinBrowser) closePopups() {
 	b.mu.Lock()
 	list := make([]*mygo.Window, 0, len(b.popups))
@@ -194,14 +246,20 @@ func (b *builtinBrowser) closePopups() {
 	}
 	b.popups = map[*mygo.Window]struct{}{}
 	b.mu.Unlock()
-	for _, w := range list {
-		w.Close()
+	if len(list) == 0 {
+		return
 	}
+	b.onUI(func() {
+		for _, w := range list {
+			w.Close()
+		}
+	})
 }
 
 func (b *builtinBrowser) triggerChromeHandoff() {
 	b.mu.Lock()
 	fn := b.handoffChrome
+	fallbackAg := b.bannerAgVal
 	b.mu.Unlock()
 	if fn == nil {
 		return
@@ -219,7 +277,7 @@ func (b *builtinBrowser) triggerChromeHandoff() {
 		}
 	}
 	if ag == "" {
-		ag = b.bannerAg.Peek()
+		ag = fallbackAg
 	}
 	if err := fn(ag, u); err != nil {
 		slog.Warn("desktop builtin browser: handoff to chrome failed", "agent", ag, "url", u, "err", err)
@@ -386,14 +444,15 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 	}
 	// Foreground tab protection: if user is actively browsing their own tab
 	// while an agent opens a tab, keep user's tab focused unless panel was closed.
-	wasOpen := b.panelOpen.Peek()
+	wasOpen := b.panelOpenVal
 	curActive := b.findTabLocked(b.active)
 	if activate || b.active == "" || !wasOpen || curActive == nil || curActive.owner == "agent" {
 		b.active = id
 	}
+	b.panelOpenVal = true
+	b.panelOpenDirty = true
 	b.mu.Unlock()
 
-	b.onUI(func() { b.panelOpen.Set(true) })
 	b.syncUI()
 	if agentID != "" {
 		b.changed(b.State(agentID))
@@ -483,15 +542,63 @@ func (b *builtinBrowser) queueUI(tabsChanged bool, tab *builtinTab) {
 	b.onUI(b.applyUI)
 }
 
+func (b *builtinBrowser) agentModeLocked(agentID string) string {
+	if agentID == "" {
+		return ""
+	}
+	if holder, _ := b.ctl.Holder(agentID); holder != "" {
+		return "takeover"
+	}
+	if strings.HasPrefix(b.stepLabels[agentID], "waiting:") {
+		return "waiting"
+	}
+	return "agent"
+}
+
+func (b *builtinBrowser) destroyTabs(tabs ...*builtinTab) {
+	for _, t := range tabs {
+		if t != nil {
+			t.closeForDestroy()
+		}
+	}
+	b.mu.Lock()
+	b.tabsDirty = true
+	if len(b.tabs) == 0 {
+		b.panelOpenVal = false
+		b.panelOpenDirty = true
+	}
+	b.mu.Unlock()
+	// Detach activeWV and tab list on the UI thread before destroying any WebView.
+	b.onUI(func() {
+		b.applyUI()
+		for _, t := range tabs {
+			if t != nil && t.wv != nil {
+				t.wv.Destroy()
+			}
+		}
+	})
+}
+
 func (b *builtinBrowser) applyUI() {
+	type tabModePair struct {
+		tab  *builtinTab
+		mode string
+	}
 	b.mu.Lock()
 	refresh, dirty := b.tabsDirty, b.dirtyTab
-	b.uiQueued, b.tabsDirty, b.dirtyTab = false, false, nil
+	syncPanelOpen, wantPanelOpen := b.panelOpenDirty, b.panelOpenVal
+	b.uiQueued, b.tabsDirty, b.dirtyTab, b.panelOpenDirty = false, false, nil, false
 	activeID := b.active
 	act := b.findTabLocked(activeID)
 	var list []*builtinTab
 	if refresh {
 		list = slices.Clone(b.tabs)
+	}
+	tabModes := make([]tabModePair, 0, len(b.tabs))
+	for _, t := range b.tabs {
+		if t.owner == "agent" && t.agentID != "" {
+			tabModes = append(tabModes, tabModePair{tab: t, mode: b.agentModeLocked(t.agentID)})
+		}
 	}
 	var wv *mygo.WebView
 	var curURL, bMode, bText, bAgent string
@@ -502,19 +609,19 @@ func (b *builtinBrowser) applyUI() {
 		act.mu.Unlock()
 		if act.owner == "agent" && act.agentID != "" {
 			bAgent = act.agentID
-			if holder, _ := b.ctl.Holder(act.agentID); holder != "" {
-				bMode = "takeover"
+			bMode = b.agentModeLocked(act.agentID)
+			switch bMode {
+			case "takeover":
 				bText = "你正在控制浏览器 · 完成后交还给 Agent"
-			} else if lbl := b.stepLabels[act.agentID]; strings.HasPrefix(lbl, "waiting:") {
-				bMode = "waiting"
-				reason := strings.TrimSpace(strings.TrimPrefix(lbl, "waiting:"))
+			case "waiting":
+				reason := strings.TrimSpace(strings.TrimPrefix(b.stepLabels[act.agentID], "waiting:"))
 				if reason == "" {
 					bText = "Agent 正在等待你接管此页面"
 				} else {
 					bText = "等待你接管：" + reason
 				}
-			} else {
-				bMode = "agent"
+			default:
+				lbl := b.stepLabels[act.agentID]
 				if lbl == "" {
 					lbl = "Agent 正在使用内置浏览器"
 				}
@@ -522,6 +629,7 @@ func (b *builtinBrowser) applyUI() {
 			}
 		}
 	}
+	b.bannerAgVal = bAgent
 	updateURL := false
 	shownURL := ""
 	if activeID != b.lastURLTab || curURL != b.lastURLVal {
@@ -541,6 +649,14 @@ func (b *builtinBrowser) applyUI() {
 		b.tabsSig.Set(list)
 	} else if dirty != nil {
 		dirty.publish()
+	}
+	if syncPanelOpen && wantPanelOpen != b.panelOpen.Peek() {
+		b.panelOpen.Set(wantPanelOpen)
+	}
+	for _, tm := range tabModes {
+		if tm.mode != tm.tab.mode.Peek() {
+			tm.tab.mode.Set(tm.mode)
+		}
 	}
 	b.activeID.Set(activeID)
 	b.activeWV.Set(wv)
@@ -592,11 +708,7 @@ func (b *builtinBrowser) Session(_ context.Context, agentID string) (*browser.Se
 	if err != nil {
 		return nil, err
 	}
-	b.onUI(func() {
-		if !b.panelOpen.Peek() {
-			b.panelOpen.Set(true)
-		}
-	})
+	b.setPanelOpen(true)
 	return browser.NewSession(agentID, &builtinPage{b: b, tab: tab}, b.ctl, nil), nil
 }
 
@@ -622,15 +734,8 @@ func (b *builtinBrowser) Release(agentID string) {
 			b.active = ""
 		}
 	}
-	empty := len(b.tabs) == 0
 	b.mu.Unlock()
-	for _, t := range removed {
-		t.wv.Destroy()
-	}
-	if empty {
-		b.onUI(func() { b.panelOpen.Set(false) })
-	}
-	b.syncUI()
+	b.destroyTabs(removed...)
 	b.changed(b.State(agentID))
 }
 
@@ -646,12 +751,14 @@ func (b *builtinBrowser) Takeover(agentID, by string) error {
 	if t := b.activeTabForAgentLocked(agentID); t != nil {
 		b.active = t.id
 		// Hide the virtual cursor immediately so the human has a clean native page.
-		go func(wv *mygo.WebView) {
-			_, _ = wv.Page().Eval(`window.__crewbaseSetOverlay && window.__crewbaseSetOverlay('', 0, 0, false)`)
-		}(t.wv)
+		if t.wv != nil {
+			go func(wv *mygo.WebView) {
+				_, _ = wv.Page().Eval(`window.__crewbaseSetOverlay && window.__crewbaseSetOverlay('', 0, 0, false)`)
+			}(t.wv)
+		}
 	}
 	b.mu.Unlock()
-	b.onUI(func() { b.panelOpen.Set(true) })
+	b.setPanelOpen(true)
 	b.syncActiveUI()
 	if started {
 		b.changed(b.State(agentID))
@@ -816,7 +923,9 @@ func (b *builtinBrowser) CloseTab(_ context.Context, agentID, tabID string) erro
 	b.tabs = append(b.tabs[:idx], b.tabs[idx+1:]...)
 	if b.agentTabs[agentID] == tabID {
 		delete(b.agentTabs, agentID)
-		b.activeTabForAgentLocked(agentID)
+	}
+	if b.activeTabForAgentLocked(agentID) == nil {
+		delete(b.stepLabels, agentID)
 	}
 	if b.active == tabID {
 		if len(b.tabs) > 0 {
@@ -825,13 +934,8 @@ func (b *builtinBrowser) CloseTab(_ context.Context, agentID, tabID string) erro
 			b.active = ""
 		}
 	}
-	empty := len(b.tabs) == 0
 	b.mu.Unlock()
-	tab.wv.Destroy()
-	if empty {
-		b.onUI(func() { b.panelOpen.Set(false) })
-	}
-	b.syncUI()
+	b.destroyTabs(tab)
 	b.changed(b.State(agentID))
 	return nil
 }
@@ -847,7 +951,7 @@ func (b *builtinBrowser) OpenUserTab(rawURL string) error {
 }
 
 func (b *builtinBrowser) SetSidePanelOpen(open bool) {
-	b.onUI(func() { b.panelOpen.Set(open) })
+	b.setPanelOpen(open)
 	if open {
 		b.mu.Lock()
 		empty := len(b.tabs) == 0
@@ -858,7 +962,11 @@ func (b *builtinBrowser) SetSidePanelOpen(open bool) {
 	}
 }
 
-func (b *builtinBrowser) SidePanelOpen() bool { return b.panelOpen.Peek() }
+func (b *builtinBrowser) SidePanelOpen() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.panelOpenVal
+}
 
 func (b *builtinBrowser) ClearHistory() error {
 	b.mu.Lock()
@@ -902,9 +1010,17 @@ func (b *builtinBrowser) closeTabByUser(id string) {
 	}
 	tab := b.tabs[idx]
 	b.tabs = append(b.tabs[:idx], b.tabs[idx+1:]...)
-	if tab.owner == "agent" && tab.agentID != "" && b.agentTabs[tab.agentID] == id {
-		delete(b.agentTabs, tab.agentID)
-		b.activeTabForAgentLocked(tab.agentID)
+	var agentID string
+	var lastForAgent bool
+	if tab.owner == "agent" && tab.agentID != "" {
+		agentID = tab.agentID
+		if b.agentTabs[agentID] == id {
+			delete(b.agentTabs, agentID)
+		}
+		if b.activeTabForAgentLocked(agentID) == nil {
+			lastForAgent = true
+			delete(b.stepLabels, agentID)
+		}
 	}
 	if b.active == id {
 		if len(b.tabs) > 0 {
@@ -913,13 +1029,14 @@ func (b *builtinBrowser) closeTabByUser(id string) {
 			b.active = ""
 		}
 	}
-	empty := len(b.tabs) == 0
 	b.mu.Unlock()
-	tab.wv.Destroy()
-	if empty {
-		b.onUI(func() { b.panelOpen.Set(false) })
+	if lastForAgent {
+		_ = b.ctl.End(agentID)
 	}
-	b.syncUI()
+	b.destroyTabs(tab)
+	if agentID != "" {
+		b.changed(b.State(agentID))
+	}
 }
 
 func (b *builtinBrowser) activeTab() *builtinTab {

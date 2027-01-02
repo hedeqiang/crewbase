@@ -13,24 +13,26 @@ import { lazyRetry } from "../../lib/chunks";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { useSSH } from "../../lib/ssh";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
-import { detectSecrets } from "../../lib/secretDetect";
+import { mayContainSecret } from "../../lib/secretFastCheck";
 import type { SecretGuardItem, StoreSecretsResult } from "../../lib/secretGuard";
-import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
+import { slashAt, type SlashItem, type SlashNavHandle } from "../SlashLite";
 import { t, type Key } from "../../i18n";
 import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, stopAgent, toast, toastError, topicKey, useDraft, useStore } from "../../store";
-import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
+import { cloudVoice, dictationSupported, primeVoice } from "../../voiceSupport";
 import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
 import { activeModel, modeLabel, shortModelEffort, quotaWarning } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { ProviderMark } from "../ProviderMark";
-import { ModelPicker } from "../ModelPicker";
 import { SlotIcon, runCommand, useSlot } from "../UISlots";
 import { shortPath, dirName } from "./util";
 import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
 import { ARENA_MIN, rememberArena } from "./arenaUtil";
 import { errMsg } from "../../lib/errors";
 
+const ModelPicker = lazyRetry(() => import("../ModelPicker").then((m) => ({ default: m.ModelPicker })));
+const SlashMenuPanel = lazyRetry(() => import("../SlashMenu").then((m) => ({ default: m.SlashMenuPanel })));
+const PickChips = lazyRetry(() => import("../SlashMenu").then((m) => ({ default: m.PickChips })));
 const RunLocation = lazyRetry(() => import("./RunLocation"));
 const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
 const ArenaBar = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
@@ -118,7 +120,7 @@ export function Composer({
   // the / menu (one-to-one conversations): its query, the row chosen, and
   // the skills / tool families picked for the next message
   const [slash, setSlash] = useState<string | null>(null);
-  const [ssel, setSsel] = useState(0);
+  const slashNav = useRef<SlashNavHandle>(null);
   const options = useStore((s) => s.composers[key] ?? emptyComposer);
   const { picks, args, sending } = options;
   const [missing, setMissing] = useState<string | null>(null);
@@ -150,6 +152,7 @@ export function Composer({
     error?: string;
   } | null>(null);
   const [pasteSecrets, setPasteSecrets] = useState(0);
+  const [checkingSecrets, setCheckingSecrets] = useState(false);
   const draft = useDraft(key);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
@@ -203,6 +206,7 @@ export function Composer({
   useEffect(() => {
     ta.current?.focus();
     guardReqRef.current++;
+    setCheckingSecrets(false);
     setSlash(null);
     setMention(null);
     setSecretGuard(null);
@@ -213,6 +217,7 @@ export function Composer({
     const focus = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== key) return;
       guardReqRef.current++;
+      setCheckingSecrets(false);
       setSlash(null);
       setMention(null);
       setSecretGuard(null);
@@ -263,8 +268,22 @@ export function Composer({
 
   const setDraft = (v: string) => {
     guardReqRef.current++;
+    setCheckingSecrets(false);
     setSecretGuard(null);
-    setPasteSecrets((prev) => (prev > 0 ? (v ? detectSecrets(v).length : 0) : 0));
+    if (pasteSecrets > 0) {
+      if (!v || !mayContainSecret(v)) {
+        setPasteSecrets(0);
+      } else {
+        const targetKey = key;
+        void import("../../lib/secretDetect")
+          .then(({ detectSecrets }) => {
+            if (keyRef.current === targetKey && getState().drafts[targetKey] === v) {
+              setPasteSecrets(detectSecrets(v).length);
+            }
+          })
+          .catch(() => {});
+      }
+    }
     setTypedEnd(undefined);
     setDraftState(key, v);
   };
@@ -422,16 +441,32 @@ export function Composer({
     }
     baseDraft.current = draft && !/\s$/.test(draft) ? draft + " " : draft;
     setListening(true);
-    stopRec.current = dictate(
-      (fin, interim) => setDraft(baseDraft.current + fin + interim),
-      (error) => {
+    let aborted = false;
+    stopRec.current = () => {
+      aborted = true;
+      setListening(false);
+      stopRec.current = null;
+    };
+    void import("../../voice")
+      .then(({ dictate }) => {
+        if (aborted) return;
+        stopRec.current = dictate(
+          (fin, interim) => setDraft(baseDraft.current + fin + interim),
+          (error) => {
+            setListening(false);
+            stopRec.current = null;
+            if (error === "denied") toast(t("voice.denied"));
+            else if (error && error !== "silence" && error !== "aborted") toast(t("voice.failed", { error }));
+            ta.current?.focus();
+          },
+        );
+      })
+      .catch((e) => {
+        if (aborted) return;
         setListening(false);
         stopRec.current = null;
-        if (error === "denied") toast(t("voice.denied"));
-        else if (error && error !== "silence" && error !== "aborted") toast(t("voice.failed", { error }));
-        ta.current?.focus();
-      },
-    );
+        toastError(e);
+      });
   };
   useEffect(() => {
     void primeVoice();
@@ -476,52 +511,60 @@ export function Composer({
   const openSecretGuard = async (sourceText: string, mode: "send" | "replace", steer: boolean): Promise<boolean> => {
     const reqId = ++guardReqRef.current;
     const targetKey = key;
-    const detected = detectSecrets(sourceText);
-    if (detected.length === 0) {
+    if (!mayContainSecret(sourceText)) {
       setPasteSecrets(0);
       return false;
     }
     const isStale = () =>
       guardReqRef.current !== reqId || keyRef.current !== targetKey || getState().drafts[targetKey] !== sourceText;
-    let canStore = manage;
-    let existingIds: string[] = [];
-    let unavailableReason: string | undefined;
-    if (manage) {
-      try {
-        const r = await API.vault();
-        existingIds = (r.items ?? []).map((it) => it.id);
-      } catch (e) {
-        canStore = false;
-        unavailableReason = errMsg(e);
-      }
-    }
-    if (isStale()) return true;
-    let prepareSecretGuardItems: (typeof import("../../lib/secretGuard"))["prepareSecretGuardItems"];
+    setCheckingSecrets(true);
     try {
-      ({ prepareSecretGuardItems } = await import("../../lib/secretGuard"));
+      const { detectSecrets } = await import("../../lib/secretDetect");
+      if (isStale()) return true;
+      const detected = detectSecrets(sourceText);
+      if (detected.length === 0) {
+        setPasteSecrets(0);
+        return false;
+      }
+      let canStore = manage;
+      let existingIds: string[] = [];
+      let unavailableReason: string | undefined;
+      if (manage) {
+        try {
+          const r = await API.vault();
+          existingIds = (r.items ?? []).map((it) => it.id);
+        } catch (e) {
+          canStore = false;
+          unavailableReason = errMsg(e);
+        }
+      }
+      if (isStale()) return true;
+      const { prepareSecretGuardItems } = await import("../../lib/secretGuard");
+      if (isStale()) return true;
+      const { items, existingNames } = prepareSecretGuardItems(sourceText, existingIds, canStore);
+      if (items.length === 0) {
+        setPasteSecrets(0);
+        return false;
+      }
+      setPasteSecrets(0);
+      setSecretGuard({
+        key: targetKey,
+        mode,
+        steer,
+        sourceText,
+        items,
+        existingNames,
+        canStore,
+        unavailableReason,
+        busy: false,
+      });
+      return true;
     } catch (e) {
       if (!isStale()) toastError(e);
       return true;
+    } finally {
+      if (guardReqRef.current === reqId) setCheckingSecrets(false);
     }
-    if (isStale()) return true;
-    const { items, existingNames } = prepareSecretGuardItems(sourceText, existingIds, canStore);
-    if (items.length === 0) {
-      setPasteSecrets(0);
-      return false;
-    }
-    setPasteSecrets(0);
-    setSecretGuard({
-      key: targetKey,
-      mode,
-      steer,
-      sourceText,
-      items,
-      existingNames,
-      canStore,
-      unavailableReason,
-      busy: false,
-    });
-    return true;
   };
 
   /** While the agent works a message waits for the turn to end (排队);
@@ -818,8 +861,6 @@ export function Composer({
 
   // ---- the / menu
   const slashOpen = slash !== null && !archived;
-  // in a channel: what the agent the message goes to can use
-  const sources = useSlashSources(target.id, slashOpen);
   const commands: SlashItem[] = slashOpen
     ? [
         { key: "cmd:new", kind: "cmd", name: "new", desc: t("slash.cmd.new"), icon: <Plus size={14} />, run: () => void newChat() },
@@ -834,8 +875,7 @@ export function Composer({
         ...composerActions.map((c) => ({ key: "slot:" + c.key, kind: "cmd" as const, name: c.key.replace(/^.*[/:]/, ""), desc: c.desc || c.title, icon: <SlotIcon name={c.icon} />, run: () => void runCommand(c, sessionId) })),
       ]
     : [];
-  const slashItems = slashOpen ? shownOrder(filterSlash([...skillItems(sources), ...promptItems(sources), ...commands, ...toolItems(sources)], slash ?? "").filter((it) => !picks.some((p) => it.key === p.kind + ":" + p.name)).slice(0, 40)) : [];
-  const pickSlash = (it: SlashItem) => {
+  const pickSlash = (it: SlashItem, p: SlashPick | null) => {
     const el = ta.current;
     const caret = el?.selectionStart ?? draft.length;
     // the "/query" goes; what follows it stays
@@ -845,7 +885,6 @@ export function Composer({
     caretAfter.current = 0;
     if (it.kind === "cmd") it.run?.();
     else {
-      const p = pickOf(it);
       if (!p) return;
       setPicks((l) => (l.some((x) => x.kind === p.kind && x.name === p.name) ? l : [...l, p]), it.args);
       // a template with arguments: its first field
@@ -924,39 +963,45 @@ export function Composer({
         {thread && !quote && <div className="tp-destination" title={thread.heading}>{t("topic.replyHere", { name: thread.heading })}</div>}
         <ReplyChip session={sessionId} draftKey={key} topic={thread?.root} channel={!!channel} />
         <PendingChips session={sessionId} files={pending} />
-        <PickChips
-          picks={picks}
-          missing={missing}
-          argsOf={(p) => args[p.name]}
-          onRemove={(p) => setPicks((l) => l.filter((x) => x !== p))}
-          onArgs={(p, args) => {
-            setMissing(null);
-            setPicks((l) => l.map((x) => (x === p ? { ...x, args } : x)));
-          }}
-        />
+        {picks.length > 0 && (
+          <Suspense fallback={null}>
+            <PickChips
+              picks={picks}
+              missing={missing}
+              argsOf={(p) => args[p.name]}
+              onRemove={(p) => setPicks((l) => l.filter((x) => x !== p))}
+              onArgs={(p, args) => {
+                setMissing(null);
+                setPicks((l) => l.map((x) => (x === p ? { ...x, args } : x)));
+              }}
+            />
+          </Suspense>
+        )}
         {arena && (
           <Suspense fallback={null}>
             <ArenaBar picked={arena} setPicked={setDraftMode} draft={draft} onClose={() => setDraftMode(null)} />
           </Suspense>
         )}
         {slashOpen && (
-          <SlashMenu
-            items={slashItems}
-            query={slash ?? ""}
-            forWho={channel ? target.name : undefined}
-            sel={slashItems.length ? ssel % slashItems.length : 0}
-            loading={!sources}
-            onHover={setSsel}
-            onPick={pickSlash}
-            empty={
-              <>
-                {t("slash.none", { q: slash ?? "" })}{" "}
-                <button type="button" className="linkbtn" onClick={() => (setSlash(null), openSettings("market"))}>
-                  {t("slash.getSkills")}
-                </button>
-              </>
-            }
-          />
+          <Suspense fallback={null}>
+            <SlashMenuPanel
+              agentId={target.id}
+              query={slash ?? ""}
+              commands={commands}
+              picks={picks}
+              forWho={channel ? target.name : undefined}
+              onPick={pickSlash}
+              navRef={slashNav}
+              empty={
+                <>
+                  {t("slash.none", { q: slash ?? "" })}{" "}
+                  <button type="button" className="linkbtn" onClick={() => (setSlash(null), openSettings("market"))}>
+                    {t("slash.getSkills")}
+                  </button>
+                </>
+              }
+            />
+          </Suspense>
         )}
         {mentionItems.length > 0 && (
           <div className="mention" ref={mentionRef} role="listbox" aria-label={channel ? t("ch.mention") : t("goal.mentionGroup")} onMouseDown={(e) => e.preventDefault()}>
@@ -1024,7 +1069,6 @@ export function Composer({
             {
               const q = slashAt(e.target.value, e.target.selectionStart ?? e.target.value.length);
               setSlash(q);
-              if (q !== slash) setSsel(0);
             }
             if (channel || canGoal) {
               const m = (channel ? channelMentionAt : mentionAt)(e.target.value, e.target.selectionStart ?? e.target.value.length);
@@ -1049,7 +1093,17 @@ export function Composer({
             const text = e.clipboardData.getData("text/plain");
             if (!channel && text.length * 3 >= LONG_PASTE && new Blob([text]).size >= LONG_PASTE) {
               e.preventDefault();
-              if (attach([pastedFile(text)])) toast(t("att.longPaste", { size: fmtKB(text) }));
+              if (attach([pastedFile(text)])) {
+                toast(t("att.longPaste", { size: fmtKB(text) }));
+                if (mayContainSecret(text)) {
+                  void import("../../lib/secretDetect")
+                    .then(({ detectSecrets }) => {
+                      const found = detectSecrets(text);
+                      if (found.length > 0) toast(t("sec.longPasteWarn", { n: found.length }), "error");
+                    })
+                    .catch(() => {});
+                }
+              }
               return;
             }
             if (text) {
@@ -1057,8 +1111,16 @@ export function Composer({
               const start = el.selectionStart ?? draft.length;
               const end = el.selectionEnd ?? draft.length;
               const nextDraft = draft.slice(0, start) + text + draft.slice(end);
-              const found = detectSecrets(nextDraft);
-              if (found.length > 0) setPasteSecrets(found.length);
+              if (mayContainSecret(nextDraft)) {
+                const targetKey = key;
+                void import("../../lib/secretDetect")
+                  .then(({ detectSecrets }) => {
+                    if (keyRef.current !== targetKey || getState().drafts[targetKey] !== nextDraft) return;
+                    const found = detectSecrets(nextDraft);
+                    if (found.length > 0) setPasteSecrets(found.length);
+                  })
+                  .catch(() => {});
+              }
             }
           }}
           onKeyDown={(e) => {
@@ -1075,16 +1137,16 @@ export function Composer({
               return;
             }
             if (slashOpen) {
-              const n = slashItems.length;
-              if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n > 0) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                setSsel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                slashNav.current?.move(e.key === "ArrowDown" ? 1 : -1);
                 return;
               }
-              if ((e.key === "Enter" || e.key === "Tab") && n > 0 && !e.shiftKey) {
-                e.preventDefault();
-                pickSlash(slashItems[ssel % n]);
-                return;
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                if (slashNav.current?.accept()) {
+                  e.preventDefault();
+                  return;
+                }
               }
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -1320,8 +1382,8 @@ export function Composer({
                 <button
                   className="send on"
                   type="submit"
-                  disabled={sending}
-                  aria-busy={sending}
+                  disabled={sending || checkingSecrets}
+                  aria-busy={sending || checkingSecrets}
                   aria-label={t("steer.queueTitle", { key: sendKey })}
                   title={t("steer.queueTitle", { key: sendKey }) + "\n" + t("steer.sendTitle", { key: comboLabel("alt+enter") })}
                 >
@@ -1331,8 +1393,8 @@ export function Composer({
                 <button
                   className={"send" + (canSend ? " on" : "")}
                   type="submit"
-                  disabled={!canSend || sending}
-                  aria-busy={sending}
+                  disabled={!canSend || sending || checkingSecrets}
+                  aria-busy={sending || checkingSecrets}
                   aria-label={arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey })}
                   title={blocked || (arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey }))}
                 >
@@ -1419,7 +1481,11 @@ export function Composer({
       </Popover>
 
       <Popover anchor={modelM.anchor} open={modelM.open} onClose={modelM.close} placement="top" align="end" width={260}>
-        <ModelPicker models={models} agent={target} override={overrideRef} shown={shown} setOverride={setOverride} close={modelM.close} />
+        {modelM.open && (
+          <Suspense fallback={null}>
+            <ModelPicker models={models} agent={target} override={overrideRef} shown={shown} setOverride={setOverride} close={modelM.close} />
+          </Suspense>
+        )}
       </Popover>
 
       {ctxM.open && (

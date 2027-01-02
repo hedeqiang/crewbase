@@ -174,6 +174,10 @@ func evalJSON(ctx context.Context, pg *mygo.Page, expr string) (json.RawMessage,
 func (p *builtinPage) Navigate(ctx context.Context, rawURL string) error {
 	done := make(chan struct{})
 	p.tab.mu.Lock()
+	if p.tab.closed || p.tab.wv == nil {
+		p.tab.mu.Unlock()
+		return browser.ErrNotRunning
+	}
 	p.tab.loadDone = done
 	p.tab.loading = true
 	p.tab.mu.Unlock()
@@ -182,6 +186,9 @@ func (p *builtinPage) Navigate(ctx context.Context, rawURL string) error {
 	}
 	select {
 	case <-done:
+		if p.tab.isClosed() {
+			return browser.ErrNotRunning
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -289,8 +296,17 @@ func (p *builtinPage) InsertText(ctx context.Context, text string) error {
 		if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
 			const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 			const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-			if (desc && desc.set) desc.set.call(el, txt);
-			else el.value = txt;
+			const cur = el.value || '';
+			const hasSel = typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number';
+			const start = hasSel ? el.selectionStart : cur.length;
+			const end = hasSel ? el.selectionEnd : cur.length;
+			const next = cur.slice(0, start) + txt + cur.slice(end);
+			if (desc && desc.set) desc.set.call(el, next);
+			else el.value = next;
+			if (hasSel && typeof el.setSelectionRange === 'function') {
+				const pos = start + txt.length;
+				try { el.setSelectionRange(pos, pos); } catch {}
+			}
 			el.dispatchEvent(new Event('input', { bubbles: true }));
 			el.dispatchEvent(new Event('change', { bubbles: true }));
 			return true;

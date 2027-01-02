@@ -1,12 +1,14 @@
 import { excerpt } from "../MsgExtras";
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
+import { lazyRetry } from "../../lib/chunks";
 import { TerminalWindow } from "../../lib/icons";
 import { parsedArgs } from "../../lib/stepImages";
 import { extractDsResult, queryCard } from "../../lib/dataResults";
 import { catalogStep } from "../../lib/catalogStep";
-import { ChatQueryResults } from "./ChatQueryResults";
 import { t, type Key } from "../../i18n";
+
+const ChatQueryResults = lazyRetry(() => import("./ChatQueryResults").then((m) => ({ default: m.ChatQueryResults })));
 import { isComposing } from "../../ime";
 import { argsFull, argsPreview, type ComputerAction, type Decision, type Step } from "../../projection";
 import { openSubRun } from "../../store";
@@ -319,7 +321,11 @@ export function StepRow({ s, live = true, suppressDsCard = false }: { s: Step; l
       </button>
       {/* a failure says why without a click */}
       {oc === "error" && !open && <div className="steperr">{failureMessage(s)}</div>}
-      {dsResult && <ChatQueryResults cards={[queryCard(s, dsResult)]} />}
+      {dsResult && (
+        <Suspense fallback={null}>
+          <ChatQueryResults cards={[queryCard(s, dsResult)]} />
+        </Suspense>
+      )}
       {open && (
         <div className="stepbody">
           {isAsk && s.elicit?.mode === "question" && s.decision ? (

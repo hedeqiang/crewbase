@@ -6,8 +6,15 @@ test("layout changes do not look like a keyboard or scrollbar move", () => {
   const previous = { top: 800, range: 800 };
   const feed = { scrollHeight: 1200, clientHeight: 400, scrollTop: 784 };
   assert.equal(readUp(feed, previous), true);
-  assert.equal(readUp({ ...feed, scrollHeight: 1390 }, previous), false);
+  // Shrinking range (e.g. composer shrinks -> clientHeight grows, or row shrinks) clamps scrollTop; ignore it.
   assert.equal(readUp({ ...feed, clientHeight: 412 }, previous), false);
+  assert.equal(readUp({ ...feed, scrollHeight: 1184 }, previous), false);
+  // Growing range during streaming with unchanged scrollTop is normal auto-follow; do not pause.
+  assert.equal(readUp({ scrollHeight: 1390, clientHeight: 400, scrollTop: 800 }, previous), false);
+  // Growing range during streaming WITH clear upward scrollTop movement (PageUp / scrollbar drag) pauses follow.
+  assert.equal(readUp({ ...feed, scrollHeight: 1390 }, previous), true);
+  // Tiny sub-threshold jitter while streaming stays pinned.
+  assert.equal(readUp({ scrollHeight: 1210, clientHeight: 400, scrollTop: 798.5 }, previous), false);
 });
 
 test("reading even one line above the end pauses following, fractional zoom and bounce don't", () => {

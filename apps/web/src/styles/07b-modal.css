@@ -1,7 +1,7 @@
 /* ===== modal ===== */
 /* dialogs sit in the window below the desktop shell's title bar (its
    traffic lights): --modal-top is 0 in a browser */
-.modal { position: fixed; left: 50%; top: calc(50% + var(--modal-top) / 2); transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 40px - var(--modal-top)); overflow: auto; background: var(--surface); border-radius: var(--r-16); box-shadow: var(--menu-shadow); z-index: var(--z-modal); }
+.modal { position: fixed; left: 50%; top: calc(50% + var(--modal-top) / 2); transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 40px - var(--modal-top)); overflow: auto; overscroll-behavior: contain; background: var(--surface); border-radius: var(--r-16); box-shadow: var(--menu-shadow); z-index: var(--z-modal); }
 .mhd { display: flex; align-items: center; padding: 14px 16px 4px 18px; }
 .mhd h3 { margin: 0; font-size: var(--fs-16); font-weight: 600; flex: 1; }
 .mbd { padding: 0 18px 16px; }

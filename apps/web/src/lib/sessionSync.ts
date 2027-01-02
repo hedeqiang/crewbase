@@ -93,5 +93,14 @@ export function createSessionSync(io: {
     else if (log) void load(id);
   }
 
-  return { load, receive, prune, forget, disconnect: () => pending.clear() };
+  return {
+    load,
+    receive,
+    prune,
+    forget,
+    disconnect: () => {
+      pending.clear();
+      recent.clear();
+    },
+  };
 }

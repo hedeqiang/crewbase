@@ -47,7 +47,7 @@ import { ChannelIcon } from "./ChannelIcon";
 import { channelTemplate } from "../lib/channelTemplates";
 import { Avatar, channelColor, MeAvatar } from "./Avatar";
 import { ListToggle } from "./Header";
-import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenu";
+import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenuTrigger";
 import { Popover, useMenu } from "./Popover";
 import { keyLabel } from "../shortcuts";
 import { useDesktopUpdate } from "../updates";

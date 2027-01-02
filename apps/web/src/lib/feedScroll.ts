@@ -10,7 +10,14 @@ export const atEnd = (el: Viewport) => bottomGap(el) <= 2;
 // scrollTop without any input. Explicit wheel/touch intent is handled
 // before the scroll event. This fallback covers keys and the scrollbar.
 export function readUp(el: Viewport, previous: { top: number; range: number }) {
-  return el.scrollTop < previous.top - 1 && previous.range === el.scrollHeight - el.clientHeight;
+  const range = el.scrollHeight - el.clientHeight;
+  if (el.scrollTop >= previous.top - 1) return false;
+  if (range === previous.range) return true;
+  // While streaming grows scrollHeight (range > previous.range), layout never
+  // lowers scrollTop on its own; a clear drop with room below means the reader
+  // moved up via keyboard or scrollbar. When range shrinks (composer resize or
+  // row replacement), the browser clamps scrollTop automatically, so ignore it.
+  return range > previous.range && el.scrollTop < previous.top - 2 && bottomGap(el) > 24;
 }
 
 /** A finger moving down reveals older rows. Ignore sideways code scrolling. */

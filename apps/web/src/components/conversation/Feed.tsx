@@ -577,6 +577,23 @@ export function Feed({
         ref={ref}
         data-sess={sessionId}
         onScroll={onScroll}
+        onPointerDown={(e) => {
+          const el = ref.current;
+          if (!el || e.target !== el || !stick.current || el.scrollHeight <= el.clientHeight) return;
+          // Grabbing the vertical scrollbar track/thumb pauses follow immediately so streaming does not pull it back.
+          const r = el.getBoundingClientRect();
+          if (e.clientX >= r.left + el.clientLeft + el.clientWidth || e.clientX < r.left + el.clientLeft) {
+            pauseFollow(el);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.altKey || e.ctrlKey || e.metaKey) return;
+          const target = e.target;
+          if (target instanceof HTMLElement && target.matches("input, textarea, select, [contenteditable]")) return;
+          if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) {
+            readEarlier(e.target);
+          }
+        }}
         onClickCapture={(e) => {
           if (!(e.target instanceof Element)) return;
           if (e.target.closest("[data-edit-message]")) browse();
