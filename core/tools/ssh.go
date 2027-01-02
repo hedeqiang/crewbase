@@ -51,33 +51,14 @@ func SSHAllowed(name string) bool {
 	return false
 }
 
-// sshBashValidateParams merges SSH-specific optional PTY parameters onto
-// base without overriding the tool's own required fields (preserving test
-// stubs that register a minimal bash tool).
+// sshBashValidateParams validates remote bash calls against sshBashParams()
+// while preserving minimal test stubs that register bash with empty properties.
 func sshBashValidateParams(base map[string]any) map[string]any {
-	if len(base) == 0 {
-		return nil
-	}
-	props, hasProps := base["properties"].(map[string]any)
-	if !hasProps {
+	props, _ := base["properties"].(map[string]any)
+	if len(props) == 0 {
 		return base
 	}
-	mergedProps := make(map[string]any, len(props)+2)
-	for k, v := range props {
-		mergedProps[k] = v
-	}
-	sshProps := sshBashParams()["properties"].(map[string]any)
-	for _, k := range []string{"terminal", "wait_ms"} {
-		if _, exists := mergedProps[k]; !exists {
-			mergedProps[k] = sshProps[k]
-		}
-	}
-	out := make(map[string]any, len(base))
-	for k, v := range base {
-		out[k] = v
-	}
-	out["properties"] = mergedProps
-	return out
+	return sshBashParams()
 }
 
 func sshBashParams() map[string]any {

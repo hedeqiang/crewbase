@@ -89,9 +89,26 @@ func markFocus(msgs []llm.Message, f focus) []llm.Message {
 		if m.Role != llm.RoleUser {
 			continue
 		}
+		var parts []llm.Part
 		copied := false
 		for j, p := range m.Parts {
 			if p.SourceSeq == 0 {
+				if copied {
+					parts = append(parts, p)
+				}
+				continue
+			}
+			if p.Type == llm.PartAttachment {
+				if slices.Contains(f.Queued, p.SourceSeq) {
+					if !copied {
+						parts = append(make([]llm.Part, 0, len(m.Parts)), m.Parts[:j]...)
+						copied = true
+					}
+					continue
+				}
+				if copied {
+					parts = append(parts, p)
+				}
 				continue
 			}
 			var text string
@@ -103,13 +120,20 @@ func markFocus(msgs []llm.Message, f focus) []llm.Message {
 				// claim. Withhold its body until the turn that owns it.
 				text = later
 			default:
+				if copied {
+					parts = append(parts, p)
+				}
 				continue
 			}
 			if !copied {
-				out[i].Parts = slices.Clone(m.Parts)
+				parts = append(make([]llm.Part, 0, len(m.Parts)), m.Parts[:j]...)
 				copied = true
 			}
-			out[i].Parts[j].Text = text
+			p.Text = text
+			parts = append(parts, p)
+		}
+		if copied {
+			out[i].Parts = parts
 		}
 	}
 	return out

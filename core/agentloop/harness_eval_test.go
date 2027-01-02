@@ -272,17 +272,19 @@ func TestHarnessMultiTurnPrefixStability(t *testing.T) {
 			if req.PromptCacheKey != wantKey {
 				t.Fatalf("req[%d].PromptCacheKey = %q, want %q", i, req.PromptCacheKey, wantKey)
 			}
+			if len(req.Reminders) != 0 {
+				t.Fatalf("req[%d].Reminders not cleared before send: %v", i, req.Reminders)
+			}
 			for _, forbidden := range []string{"Task board", "[Active autonomous goal]", "Current personal records", "Rounds used:", "<system-reminder>"} {
 				if strings.Contains(req.System, forbidden) {
 					t.Fatalf("req[%d].System polluted with dynamic token %q", i, forbidden)
 				}
 			}
 
-			assertNoReminderInMessages(t, fmt.Sprintf("req[%d]", i), req.Messages)
-			stripped := req.Messages
-			rem := llm.FormatReminders(req.Reminders)
+			stripped, rem := stripTailReminder(req.Messages)
+			assertNoReminderInMessages(t, fmt.Sprintf("req[%d]", i), stripped)
 			if rem == "" {
-				t.Fatalf("req[%d] missing transient req.Reminders", i)
+				t.Fatalf("req[%d] missing tail <system-reminder>", i)
 			}
 			if strings.Contains(rem, "Rounds used: 0/4") {
 				sawRound0 = true
@@ -438,9 +440,8 @@ func TestHarnessMultiTurnPrefixStability(t *testing.T) {
 					t.Fatalf("channel req[%d].System polluted with %q", i, forbidden)
 				}
 			}
-			assertNoReminderInMessages(t, fmt.Sprintf("channel req[%d]", i), req.Messages)
-			stripped := req.Messages
-			rem := llm.FormatReminders(req.Reminders)
+			stripped, rem := stripTailReminder(req.Messages)
+			assertNoReminderInMessages(t, fmt.Sprintf("channel req[%d]", i), stripped)
 			if !strings.Contains(rem, "Shared channel.") {
 				t.Fatalf("channel req[%d] missing channel reminder: %q", i, rem)
 			}

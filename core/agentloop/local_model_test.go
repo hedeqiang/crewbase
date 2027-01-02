@@ -99,19 +99,26 @@ func TestIsPureLocalModelFailClosed(t *testing.T) {
 	localRef := llm.ModelRef{Provider: "ollama", Model: "default"}
 	cloudRef := llm.ModelRef{Provider: "openai", Model: "default"}
 
-	if l.isPureLocalModel(nil, localRef) {
+	if l.isPureLocalModel(nil, nil, localRef) {
 		t.Fatal("nil agent must fail closed (isPureLocalModel == false)")
 	}
-	if l.isPureLocalModel(emptyAgent, localRef) {
+	if l.isPureLocalModel(emptyAgent, nil, localRef) {
 		t.Fatal("agent with empty Spec().Models must fail closed (isPureLocalModel == false)")
 	}
-	if !l.isPureLocalModel(pureLocalAgent, localRef) {
+	if !l.isPureLocalModel(pureLocalAgent, nil, localRef) {
 		t.Fatal("agent with only local models should report isPureLocalModel == true")
 	}
-	if l.isPureLocalModel(mixedAgent, localRef) {
+	chSess, err := kernel.Use[*session.Store](r, session.ServiceKey).Create(session.Meta{Kind: "channel", Title: "shared", Agents: []string{pureLocalAgent.ID(), cloudAgent.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.isPureLocalModel(pureLocalAgent, chSess, localRef) {
+		t.Fatal("multi-agent channel session must fail closed (isPureLocalModel == false)")
+	}
+	if l.isPureLocalModel(mixedAgent, nil, localRef) {
 		t.Fatal("agent with local primary + cloud fallback must fail closed (isPureLocalModel == false)")
 	}
-	if l.isPureLocalModel(cloudAgent, cloudRef) {
+	if l.isPureLocalModel(cloudAgent, nil, cloudRef) {
 		t.Fatal("cloud agent must report isPureLocalModel == false")
 	}
 

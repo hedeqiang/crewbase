@@ -92,6 +92,10 @@ func (a *Adapter) Quota(context.Context) llm.Quota {
 }
 
 func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+	if len(req.Reminders) > 0 {
+		req.Messages = llm.ApplyReminders(req.Messages, req.Reminders)
+		req.Reminders = nil
+	}
 	a.mu.Lock()
 	a.requests = append(a.requests, req)
 	script := a.Script

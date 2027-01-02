@@ -19,7 +19,6 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
-	coreprompt "github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -37,7 +36,7 @@ func placeholder(s agent.Spec) string { return "# " + s.Name + "\n\n" + s.Role +
 // BriefPlugin writes instructions for agents created without them.
 var BriefPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/agent-brief",
-	Inject:      []string{agent.ServiceKey, llm.ServiceKey, coreprompt.ServiceKey},
+	Inject:      []string{agent.ServiceKey, llm.ServiceKey},
 	Description: "Writes an agent's instructions from its name when none were given.",
 	Apply: func(c *kernel.Context) error {
 		llms := kernel.Use[*llm.Registry](c, llm.ServiceKey)
@@ -62,20 +61,13 @@ var BriefPlugin = kernel.Register(kernel.Spec{
 			}
 		})
 		// the first turn waits a moment for a brief still being written, so it
-		// answers as that agent rather than as a blank one
-		agentloop.Request.Use(c, func(ctx context.Context, x agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {
-			if x.Agent != nil && writing.has(x.Agent.ID()) {
-				writing.wait(ctx, x.Agent.ID(), 40*time.Second)
-				// the prompt was built before the brief landed: rebuild it
-				if x.Request != nil {
-					kind := ""
-					if x.Session != nil {
-						kind = x.Session.Meta().Kind
-					}
-					x.Request.System = agentloop.SystemFor(kernel.Use[*coreprompt.Assembler](c, coreprompt.ServiceKey), x.Agent, kind)
-				}
+		// answers as that agent rather than as a blank one — before
+		// prepareStepRequest snapshots prompt sections, tool search, and SSH overrides.
+		agentloop.PreStep.Use(c, func(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
+			if in != nil && in.Agent != "" && writing.has(in.Agent) {
+				writing.wait(ctx, in.Agent, 40*time.Second)
 			}
-			return next(ctx, x)
+			return next(ctx, in)
 		})
 		agent.Created.Listen(c, func(_ context.Context, a *agent.Agent) (struct{}, error) {
 			s := a.Spec()

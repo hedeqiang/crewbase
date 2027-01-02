@@ -134,6 +134,8 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 				var m session.UserMessage
 				if e.Decode(&m) == nil && m.To == a.ID() {
 					s.answer = nil
+					s.stop = false
+					s.parked = false
 				}
 			}
 			continue
@@ -141,6 +143,8 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 		switch e.Type {
 		case session.TypeStepStart, session.TypeInject:
 			s.answer = nil
+			s.stop = false
+			s.parked = false
 			if in.Remote != "" && e.Type == session.TypeStepStart {
 				var step StepStart
 				if e.Decode(&step) == nil && s.ssh.observeBoot(step.SSHBoot) {

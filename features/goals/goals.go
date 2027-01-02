@@ -971,13 +971,7 @@ func (s *Service) onStopping(a *agent.Agent) bool {
 		s.afterBlocked(sid, g, CodeMaxRounds, reason)
 		return false
 	}
-	text := ""
-	if e, ok := ss.Last(session.TypeAssistantMessage); ok && e.Agent == a.ID() {
-		var m session.AssistantMessage
-		if e.Decode(&m) == nil {
-			text = strings.TrimSpace(m.Message.Text())
-		}
-	}
+	text := lastAgentAssistantText(ss, a.ID())
 	s.mu.Lock()
 	prev, seen := s.lastText[sid]
 	s.lastText[sid] = text
@@ -1050,9 +1044,9 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		if s.status(ss, g, StatusData{Status: StatusPaused, By: "stop"}) == nil {
 			changedStatus = StatusPaused
 		}
-	case e.StopReason == agentloop.StopMaxSteps && g.Authorized:
-		// The loop's step cap ended the turn (reported as failed) while the
-		// goal is still open: continue in a new turn, counting it as a round.
+	case (e.StopReason == agentloop.StopMaxSteps || (e.Status == "completed" && e.StopReason != "stop_turn" && e.Steps > 0)) && g.Authorized:
+		// The loop's step cap ended the turn while the goal is still open:
+		// continue in a new turn, counting it as a single round.
 		if code, detail, exceeded := s.checkBudget(g); exceeded {
 			blockedCode, blockedDetail = code, detail
 			s.blockLocked(ss, g, blockedCode, blockedDetail)
@@ -1062,6 +1056,18 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 			blockedCode, blockedDetail = CodeMaxRounds, fmt.Sprintf("reached the round limit (%d)", g.MaxRounds)
 			s.blockLocked(ss, g, blockedCode, blockedDetail)
 			break
+		}
+		if e.StopReason != agentloop.StopMaxSteps {
+			text := lastAgentAssistantText(ss, g.Agent)
+			s.mu.Lock()
+			prev, seen := s.lastText[ss.ID()]
+			s.lastText[ss.ID()] = text
+			s.mu.Unlock()
+			if seen && prev == text {
+				blockedCode, blockedDetail = CodeNoProgress, "the last round produced the same reply as the one before"
+				s.blockLocked(ss, g, blockedCode, blockedDetail)
+				break
+			}
 		}
 		round := g.Rounds + 1
 		if s.status(ss, g, StatusData{Status: StatusActive, Rounds: round}) == nil {
@@ -1077,6 +1083,19 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	} else if changedStatus != "" {
 		s.emitChanged(ss.ID(), g.Agent, changedStatus)
 	}
+}
+
+func lastAgentAssistantText(ss *session.Session, agentID string) string {
+	for e := range ss.Backward() {
+		if e.Type == session.TypeAssistantMessage && e.Agent == agentID {
+			var m session.AssistantMessage
+			if e.Decode(&m) == nil {
+				return strings.TrimSpace(m.Message.Text())
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 func (s *Service) onDecided(d approval.DecidedData) {

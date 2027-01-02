@@ -177,6 +177,29 @@ func workspaceRoots(workspace string) []string {
 	return roots
 }
 
+func workspaceRel(workspace, name string) string {
+	if !filepath.IsAbs(name) {
+		return name
+	}
+	roots := workspaceRoots(workspace)
+	candidates := []string{name}
+	if real, err := filepath.EvalSymlinks(name); err == nil && real != name {
+		candidates = append(candidates, real)
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(name)); err == nil {
+		if resolved := filepath.Join(dir, filepath.Base(name)); resolved != name {
+			candidates = append(candidates, resolved)
+		}
+	}
+	for _, cand := range candidates {
+		for _, base := range roots {
+			if rel, err := filepath.Rel(base, cand); err == nil && filepath.IsLocal(rel) {
+				return rel
+			}
+		}
+	}
+	return name
+}
+
 // Only recorded successful tool outcomes count for actions. Answer checks
 // validate output shape or literal text, never the truth of model assertions.
 func checkEvidence(in agent.Input, answer string, events []session.Event, workspace string, remoteFile func(string) bool, changedFiles ...string) Verification {
@@ -250,10 +273,8 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 				switch {
 				case c.Name == "write_file" || c.Name == "edit_file" || c.Name == "delete_file":
 					name := clean(args.Path)
-					if in.Remote == "" && filepath.IsAbs(name) {
-						if rel, err := filepath.Rel(workspace, name); err == nil {
-							name = rel
-						}
+					if in.Remote == "" {
+						name = workspaceRel(workspace, name)
 					}
 					invalidate(name)
 				case c.Name == "task_add" || c.Name == "task_update":
@@ -287,13 +308,8 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 				name := clean(args.Path)
 				// Models often give the full path of a workspace file. The
 				// deliverable is declared relative, so record it that way.
-				if in.Remote == "" && filepath.IsAbs(name) {
-					for _, base := range workspaceRoots(workspace) {
-						if rel, err := filepath.Rel(base, name); err == nil && filepath.IsLocal(rel) {
-							name = rel
-							break
-						}
-					}
+				if in.Remote == "" {
+					name = workspaceRel(workspace, name)
 				}
 				facts["file:"+name] = ref
 			}
