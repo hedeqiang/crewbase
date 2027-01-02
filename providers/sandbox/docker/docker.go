@@ -197,7 +197,7 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	if strings.HasPrefix(d.cfg.Image, "-") || d.cfg.Image == "" {
 		return nil, nil, fmt.Errorf("sandbox-docker: invalid image %q", d.cfg.Image)
 	}
-	cwd = filepath.Clean(cwd)
+	cwd = resolve(cwd)
 	args = []string{"run", "--rm", "--init", "--name", name,
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges:true",
@@ -224,13 +224,18 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	}
 	cwdMounted := false
 	var mounted []string
+	seenMount := map[string]bool{}
 	if p.Mode == sandbox.ModeWorkspaceWrite {
 		var bound []string
 		for _, r := range p.WritableRoots {
-			r = filepath.Clean(r)
+			r = resolve(r)
+			if r == "" || seenMount[r] {
+				continue
+			}
 			if err := validMountPath(r); err != nil {
 				return nil, nil, err
 			}
+			seenMount[r] = true
 			args = append(args, "--mount", "type=bind,source="+r+",target="+r)
 			bound = append(bound, r)
 			mounted = append(mounted, r)
@@ -246,8 +251,11 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 		// they follow the workspace here anyway.
 		var protected []string
 		for _, r := range p.ProtectedRoots {
-			r = filepath.Clean(r)
 			if !filepath.IsAbs(r) {
+				continue
+			}
+			r = resolve(r)
+			if r == "" {
 				continue
 			}
 			if err := validMountPath(r); err != nil {
@@ -299,29 +307,43 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	return args, release, nil
 }
 
-// maskSecrets covers Crewbase's own secret files with empty mounts where a
-// mounted folder (the home directory as workspace) would bring them into
+// maskSecrets covers Crewbase's own secret files and spilled tool output
+// directories with empty mounts where a mounted folder would bring them into
 // the container.
 func (d *Docker) maskSecrets(mounted, env []string) ([]string, error) {
 	var out []string
 	dirs, files := secrets.Existing(d.cfg.Root, env)
+	spillDirs, spillFiles := existingSpillPaths(env)
+	dirs = append(dirs, spillDirs...)
+	files = append(files, spillFiles...)
+	seenTarget := map[string]bool{}
 	for i, r := range append(dirs, files...) {
+		r = resolve(r)
+		if r == "" {
+			continue
+		}
+		isDir := i < len(dirs)
 		for _, m := range mounted {
-			// the secret is known by its real path, and shown under the
-			// path the folder is mounted at
-			real, err := filepath.EvalSymlinks(m)
-			if err != nil {
+			real := resolve(m)
+			if real == "" {
 				continue
 			}
 			rel, err := filepath.Rel(real, r)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				continue
 			}
+			if rel == "." {
+				return nil, fmt.Errorf("sandbox-docker: refusing to mount protected path %q", m)
+			}
 			target := filepath.Join(m, rel)
+			if seenTarget[target] {
+				continue
+			}
 			if err := validMountPath(target); err != nil {
 				return nil, err
 			}
-			if i < len(dirs) {
+			seenTarget[target] = true
+			if isDir {
 				out = append(out, "--tmpfs", target+":ro,size=4k")
 			} else {
 				out = append(out, "--mount", "type=bind,source=/dev/null,target="+target+",readonly")
@@ -329,6 +351,63 @@ func (d *Docker) maskSecrets(mounted, env []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func existingSpillPaths(env []string) (dirs, files []string) {
+	candidates := []string{os.TempDir(), "/tmp", "/var/tmp"}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
+			candidates = append(candidates, v)
+		}
+	}
+	names := []string{"crewbase-tool-outputs"}
+	if uid := os.Getuid(); uid >= 0 {
+		names = append(names, fmt.Sprintf("crewbase-tool-outputs-%d", uid))
+	}
+	seen := map[string]bool{}
+	for _, base := range candidates {
+		r := resolve(base)
+		if r == "" || r == "/" {
+			continue
+		}
+		for _, name := range names {
+			sp := filepath.Join(r, name)
+			if seen[sp] {
+				continue
+			}
+			seen[sp] = true
+			fi, err := os.Lstat(sp)
+			if err != nil {
+				continue
+			}
+			if fi.IsDir() {
+				dirs = append(dirs, sp)
+			} else {
+				files = append(files, sp)
+			}
+		}
+	}
+	return dirs, files
+}
+
+// resolve cleans an absolute path and resolves symlinks; for a path that does
+// not exist yet it resolves the deepest existing ancestor and appends the rest.
+func resolve(p string) string {
+	if p == "" || !filepath.IsAbs(p) {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	if r := resolve(parent); r != "" {
+		return filepath.Join(r, filepath.Base(p))
+	}
+	return p
 }
 
 func validMountPath(p string) error {

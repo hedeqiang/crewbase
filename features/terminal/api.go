@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -26,17 +27,35 @@ import (
 var APIPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/terminal-api",
 	Inject:      []string{gateway.ServiceKey, ServiceKey},
+	Optional:    []string{agent.ServiceKey},
 	Description: "Desktop WebSocket + REST endpoints for interactive workspace PTY terminals.",
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
 		desktop := []string{"desktop"}
+		checkAgent := func(agentID string) error {
+			if reg, ok := kernel.Lookup[*agent.Registry](c, agent.ServiceKey); ok && reg != nil {
+				if _, ok := reg.Get(agentID); !ok {
+					return gateway.NotFound()
+				}
+			} else if s.agents != nil {
+				if reg := s.agents(); reg != nil {
+					if _, ok := reg.Get(agentID); !ok {
+						return gateway.NotFound()
+					}
+				}
+			}
+			return nil
+		}
 
 		g.Handle(c, gateway.Route{
 			Method:  "POST",
 			Path:    "/api/agents/{id}/terminal/start",
 			Devices: desktop,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if err := checkAgent(r.Params["id"]); err != nil {
+					return nil, err
+				}
 				var b struct {
 					Cols    int  `json:"cols"`
 					Rows    int  `json:"rows"`
@@ -56,6 +75,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Path:    "/api/agents/{id}/terminal/input",
 			Devices: desktop,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if err := checkAgent(r.Params["id"]); err != nil {
+					return nil, err
+				}
 				var b struct {
 					Data string `json:"data"`
 				}
@@ -77,6 +99,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Path:    "/api/agents/{id}/terminal/resize",
 			Devices: desktop,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if err := checkAgent(r.Params["id"]); err != nil {
+					return nil, err
+				}
 				var b struct {
 					Cols int `json:"cols"`
 					Rows int `json:"rows"`
@@ -94,20 +119,24 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Path:    "/api/agents/{id}/terminal/stop",
 			Devices: desktop,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if err := checkAgent(r.Params["id"]); err != nil {
+					return nil, err
+				}
 				s.Stop(r.Params["id"])
 				return map[string]any{"ok": true}, nil
 			},
 		})
 
 		// Pointer-typed handler so Gateway.Mount cleanup comparison never panics.
-		g.Mount(c, "/ws/terminal", &terminalWSHandler{g: g, s: s})
+		g.Mount(c, "/ws/terminal", &terminalWSHandler{g: g, s: s, checkAgent: checkAgent})
 		return nil
 	},
 })
 
 type terminalWSHandler struct {
-	g *gateway.Gateway
-	s *Service
+	g          *gateway.Gateway
+	s          *Service
+	checkAgent func(agentID string) error
 }
 
 func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +151,12 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if agentID == "" {
 		http.Error(w, "agent required", http.StatusBadRequest)
 		return
+	}
+	if h.checkAgent != nil {
+		if err := h.checkAgent(agentID); err != nil {
+			gateway.WriteMountError(w, err)
+			return
+		}
 	}
 	h.s.ServeSocket(w, r, auth, agentID, "", false)
 }
@@ -138,11 +173,17 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 	if err != nil {
 		return
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	// Defer order (LIFO): conn.Close(1000) runs first while baseCtx is still
+	// alive so a normal exit completes the WebSocket close handshake cleanly,
+	// then cancel() stops auth.Hold's ticker and reader goroutine, then
+	// conn.CloseNow() ensures TCP teardown if Close failed.
+	defer conn.CloseNow()
 	conn.SetReadLimit(256 * 1024)
 
-	ctx, cancel := context.WithCancel(auth.Hold(r.Context()))
+	baseCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	ctx := auth.Hold(baseCtx)
+	defer conn.Close(websocket.StatusNormalClosure, "")
 
 	var writeMu sync.Mutex
 	writeText := func(v any) error {

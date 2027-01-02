@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/prompt"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -168,4 +172,48 @@ func TestTerminalWSOriginCheck(t *testing.T) {
 		t.Fatalf("loopback origin rejected on /ws/terminal: %v", err)
 	}
 	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// B-29: REST terminal endpoints and /ws/terminal must return 404 when the
+// requested agent ID does not exist in agent.Registry (never falling back to $HOME).
+func TestTerminalUnknownAgentReturns404(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	root := t.TempDir()
+	const tok = "term-404-token"
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root}},
+		{gateway.Plugin, map[string]any{"addr": "127.0.0.1:0", "token": tok}},
+		{Plugin, nil},
+		{APIPlugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw := kernel.Use[*gateway.Gateway](h.Root(), gateway.ServiceKey)
+	for _, ep := range []string{"start", "input", "resize", "stop"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/agents/does-not-exist/terminal/"+ep, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("POST /terminal/%s for missing agent = %d, want 404", ep, rec.Code)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	wsURL := "ws://" + gw.Addr() + "/ws/terminal?agent=does-not-exist&token=" + tok
+	if c, resp, err := websocket.Dial(ctx, wsURL, nil); err == nil {
+		c.CloseNow()
+		t.Fatal("expected /ws/terminal to reject missing agent")
+	} else if resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("/ws/terminal missing agent: resp=%v err=%v, want 404", resp, err)
+	}
 }

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // mountGateway is a gateway whose one paired device ("dev_1", token
@@ -108,6 +110,37 @@ func TestHeldMountEndsWhenAccessIsLost(t *testing.T) {
 	setTier("") // revoked without a kick
 	if !ended(ctx, time.Second) {
 		t.Fatal("revoked token kept its connection")
+	}
+
+	// B-48: local-owner (device == "") held mounts are NOT kicked by Kick("")
+	// but ARE cancelled by closeWatchers() during gateway shutdown, and
+	// AuthorizeMount emits AuthFailed on invalid tokens.
+	g, _ = mountGateway(t)
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	g.host = h
+	var authFails int
+	AuthFailed.Listen(h.Root(), func(AuthFailure) { authFails++ })
+	badReq := httptest.NewRequest("GET", "/ws/x?token=wrong", nil)
+	if _, err := g.AuthorizeMount(badReq, "/api/agents/{id}/x", "GET", nil); err == nil {
+		t.Fatal("expected 401 for wrong token")
+	}
+	if authFails != 1 {
+		t.Fatalf("AuthFailed count = %d, want 1", authFails)
+	}
+	localReq := httptest.NewRequest("GET", "/ws/x?token=local", nil)
+	lm, err := g.AuthorizeMount(localReq, "/api/agents/{id}/x", "POST", map[string]string{"id": "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lctx := lm.hold(context.Background(), time.Minute)
+	g.Kick("")
+	if ended(lctx, 50*time.Millisecond) {
+		t.Fatal("Kick(\"\") must not cancel local-owner mounts")
+	}
+	g.closeWatchers()
+	if !ended(lctx, 100*time.Millisecond) {
+		t.Fatal("closeWatchers must cancel local-owner mounts on shutdown")
 	}
 }
 

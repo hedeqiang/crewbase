@@ -287,10 +287,12 @@ func (c *ghClient) doRaw(ctx context.Context, method, path string, body []byte) 
 		return nil, "", "", err
 	}
 	reqURL := ""
+	var reqBase *url.URL
 	if resp.Request != nil && resp.Request.URL != nil {
-		reqURL = resp.Request.URL.String()
+		reqBase = resp.Request.URL
+		reqURL = reqBase.String()
 	}
-	next := nextPageLink(resp.Header.Get("Link"), resp.Request.URL)
+	next := nextPageLink(resp.Header.Get("Link"), reqBase)
 	return b, reqURL, next, nil
 }
 

@@ -108,6 +108,7 @@ type Service struct {
 	st      state
 	err     string
 	woken   int
+	closed  bool
 	cancel  context.CancelFunc // the listeners
 	syncing sync.Mutex
 	lc      local
@@ -169,14 +170,18 @@ const errNoAdmin = "the docs admin token is missing from the vault"
 func (s *Service) Repair(ctx context.Context, password, token string) (Status, error) {
 	s.mu.Lock()
 	set := s.st.Settings
-	m := s.st.Managed
+	var m Managed
+	hasManaged := s.st.Managed != nil
+	if hasManaged {
+		m = *s.st.Managed
+	}
 	s.mu.Unlock()
 	if set.URL == "" {
 		return Status{}, errors.New("not connected")
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		if m == nil {
+		if !hasManaged {
 			return Status{}, errors.New("paste an admin agent token (oad_…): create one under Agents in the docs web app, with scope admin")
 		}
 		if password == "" {
@@ -369,10 +374,15 @@ func (s *Service) Connect(ctx context.Context, r ConnectRequest) (Status, error)
 // Disconnect removes every identity (revoking it on the server when it
 // answers), the MCP connections and the stored token.
 func (s *Service) Disconnect(ctx context.Context) error {
+	s.syncing.Lock()
+	defer s.syncing.Unlock()
 	s.stopListeners()
 	s.mu.Lock()
 	base := s.st.Settings.URL
-	ids := s.st.Identities
+	ids := make([]Identity, 0, len(s.st.Identities))
+	for _, id := range s.st.Identities {
+		ids = append(ids, id)
+	}
 	s.mu.Unlock()
 	if cs := s.creds(); cs != nil && base != "" {
 		if token, err := cs.Resolve(ctx, adminRef); err == nil {
@@ -673,9 +683,23 @@ func (s *Service) stopListeners() {
 	s.mu.Unlock()
 }
 
+func (s *Service) disposeListeners() {
+	s.mu.Lock()
+	s.closed = true
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	s.mu.Unlock()
+}
+
 func (s *Service) restartListeners() {
 	s.stopListeners()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	set := s.st.Settings
 	var ids []Identity
 	for _, x := range s.st.Identities {
@@ -685,7 +709,15 @@ func (s *Service) restartListeners() {
 		s.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	parent := context.Background()
+	if s.c != nil {
+		parent = s.c.Context()
+		if parent.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+	}
+	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
 	s.mu.Unlock()
 	for _, id := range ids {

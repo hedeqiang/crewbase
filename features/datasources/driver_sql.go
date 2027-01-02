@@ -990,6 +990,9 @@ func querySQL(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn, req Q
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Explicitly close rows before running EXPLAIN on the same connection/tx
+	// (prevents MySQL "commands out of sync" when scan broke early at maxRows).
+	_ = rows.Close()
 
 	res := &QueryResult{
 		DatasourceID:   conn.Config.ID,

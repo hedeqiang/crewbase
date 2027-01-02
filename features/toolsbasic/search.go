@@ -92,6 +92,9 @@ func (b *basic) globTool() *tools.Tool {
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
+			if err := checkConfinedPath(root, a.Roots); err != nil {
+				return tools.Errorf("glob_files: %v", err), nil
+			}
 			info, err := os.Stat(root)
 			if err != nil {
 				return tools.Errorf("glob_files: %v", err), nil
@@ -230,6 +233,9 @@ func (b *basic) grepTool() *tools.Tool {
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
+			if err := checkConfinedPath(target, a.Roots); err != nil {
+				return tools.Errorf("grep_search: %v", err), nil
+			}
 			info, err := os.Stat(target)
 			if err != nil {
 				return tools.Errorf("grep_search: %v", err), nil
@@ -243,6 +249,9 @@ func (b *basic) grepTool() *tools.Tool {
 			searchFile := func(rel, abs string) error {
 				if truncated {
 					return fs.SkipAll
+				}
+				if err := checkConfinedPath(abs, a.Roots); err != nil {
+					return nil
 				}
 				fi, err := os.Stat(abs)
 				if err != nil || fi.IsDir() || fi.Size() > maxSearchFileSize || fi.Size() == 0 {
@@ -477,14 +486,33 @@ func isIgnored(rules []gitignoreRule, rel string, isDir bool) bool {
 	return ignored
 }
 
+func checkConfinedPath(p string, allowedRoots []string) error {
+	if len(allowedRoots) == 0 {
+		return nil
+	}
+	rp := resolveReal(p)
+	for _, r := range allowedRoots {
+		if r == "" {
+			continue
+		}
+		rr := resolveReal(r)
+		if agent.UnderFold(rp, rr) {
+			return nil
+		}
+	}
+	return fmt.Errorf("path %q is outside the allowed workspace roots", p)
+}
+
 func walkConfined(ctx context.Context, root string, allowedRoots []string, includeIgnored bool, ign []gitignoreRule, fn func(rel, abs string, d fs.DirEntry) error) error {
+	if err := checkConfinedPath(root, allowedRoots); err != nil {
+		return err
+	}
 	var resolvedRoots []string
 	for _, r := range allowedRoots {
-		if rr, err := filepath.EvalSymlinks(r); err == nil {
-			resolvedRoots = append(resolvedRoots, filepath.Clean(rr))
-		} else {
-			resolvedRoots = append(resolvedRoots, filepath.Clean(r))
+		if r == "" {
+			continue
 		}
+		resolvedRoots = append(resolvedRoots, resolveReal(r))
 	}
 	withinRoots := func(p string) bool {
 		if len(resolvedRoots) == 0 {
@@ -496,7 +524,7 @@ func walkConfined(ctx context.Context, root string, allowedRoots []string, inclu
 		}
 		rp = filepath.Clean(rp)
 		for _, rr := range resolvedRoots {
-			if rp == rr || strings.HasPrefix(rp, rr+string(filepath.Separator)) {
+			if agent.UnderFold(rp, rr) {
 				return true
 			}
 		}

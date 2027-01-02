@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
 
 	"github.com/hedeqiang/crewbase/features/mcp"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -317,6 +318,71 @@ func TestGitHubDeviceFlowAgainAndDenied(t *testing.T) {
 	// and the API reports GitHub's refusal for the dialog
 	if code, raw := e.do(t, "POST", "/api/catalog/github/signin", Request{}); code != 502 || !strings.Contains(raw, "enabled") {
 		t.Fatal(code, raw)
+	}
+}
+
+// B-26: An in-flight refreshDue failing with a revoked old refresh token must
+// not delete a newer refresh token stored concurrently by store().
+func TestGitHubRefreshDoesNotClobberFreshLogin(t *testing.T) {
+	t.Setenv("CREWBASE_GITHUB_CLIENT_ID", "")
+	refreshedStarted := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login/oauth/access_token" {
+			close(refreshedStarted)
+			<-releaseRefresh
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"error":"bad_refresh_token","error_description":"revoked"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	withPresets(t, githubPreset(ts.URL+"/mcp"))
+	e := newEnv(t)
+	svc := kernel.Use[*Service](e.h.Root(), ServiceKey)
+	svc.gh = newGitHubSignIn(svc, Config{GitHubClientID: "Iv1.test", GitHubURL: ts.URL, GitHubAPIURL: ts.URL})
+	svc.gh.refreshBefore = 9 * time.Hour
+
+	p := builtin.Presets[0]
+	// Store initial expiring token.
+	if _, err := svc.gh.store(p, "", "Iv1.test", &oauth2.Token{
+		AccessToken:  "ghu_old",
+		RefreshToken: "ghr_old",
+		Expiry:       time.Now().Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start refreshDue in background; once it sends the network refresh request,
+	// simulate a fresh user sign-in calling store() with new tokens.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.gh.refreshDue(context.Background())
+	}()
+	<-refreshedStarted
+
+	if _, err := svc.gh.store(p, "", "Iv1.test", &oauth2.Token{
+		AccessToken:  "ghu_fresh",
+		RefreshToken: "ghr_fresh",
+		Expiry:       time.Now().Add(8 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(releaseRefresh)
+	<-done
+
+	// Fresh refresh state and access token must still be intact!
+	raw, err := e.creds.Resolve(context.Background(), mcp.SignInRef(p.Server))
+	if err != nil || !strings.Contains(raw, "ghr_fresh") {
+		t.Fatalf("fresh refresh token was clobbered/deleted: raw=%q err=%v", raw, err)
+	}
+	tok, err := e.creds.Resolve(context.Background(), mcp.SecretRef(p.Server, "token"))
+	if err != nil || tok != "ghu_fresh" {
+		t.Fatalf("fresh access token was clobbered: tok=%q err=%v", tok, err)
 	}
 }
 

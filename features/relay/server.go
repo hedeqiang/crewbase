@@ -62,15 +62,67 @@ type hostConn struct {
 	c       *websocket.Conn
 	ctx     context.Context
 	cancel  context.CancelFunc
+	send    chan []byte
 	mu      sync.Mutex
 	clients map[uint32]*clientConn
 	nextSID atomic.Uint32
 }
 
-func (h *hostConn) write(ctx context.Context, b []byte) error {
-	wctx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
-	defer cancel()
-	return h.c.Write(wctx, websocket.MessageBinary, b)
+// write enqueues b to the host's single writer goroutine. The underlying
+// WebSocket write is always bound to h.ctx (never to callerCtx), so a single
+// client or webhook request cancelling cannot tear down the host tunnel.
+func (h *hostConn) write(callerCtx context.Context, b []byte) error {
+	select {
+	case <-h.ctx.Done():
+		return h.ctx.Err()
+	default:
+	}
+	select {
+	case h.send <- b:
+		return nil
+	case <-h.ctx.Done():
+		return h.ctx.Err()
+	case <-callerCtx.Done():
+		return callerCtx.Err()
+	}
+}
+
+// writeClose best-effort enqueues a FrameClose for sid without blocking on
+// slow host I/O or risking host connection teardown.
+func (h *hostConn) writeClose(sid uint32) {
+	frame := EncodeFrame(FrameClose, sid, nil)
+	select {
+	case <-h.ctx.Done():
+		return
+	case h.send <- frame:
+		return
+	default:
+	}
+	t := time.NewTimer(time.Second)
+	defer t.Stop()
+	select {
+	case <-h.ctx.Done():
+	case h.send <- frame:
+	case <-t.C:
+	}
+}
+
+func (h *hostConn) writeLoop() {
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case b := <-h.send:
+			wctx, cancel := context.WithTimeout(h.ctx, relayWriteTimeout)
+			err := h.c.Write(wctx, websocket.MessageBinary, b)
+			cancel()
+			if err != nil {
+				h.cancel()
+				_ = h.c.CloseNow()
+				return
+			}
+		}
+	}
 }
 
 // Close shuts down all active host and client WebSocket connections and
@@ -180,6 +232,7 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	defer c.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	// prove possession of the key behind the id
@@ -198,7 +251,7 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := HostIDOf(pub)
-	h := &hostConn{id: id, c: c, ctx: ctx, cancel: cancel, clients: map[uint32]*clientConn{}}
+	h := &hostConn{id: id, c: c, ctx: ctx, cancel: cancel, send: make(chan []byte, 256), clients: map[uint32]*clientConn{}}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -219,7 +272,6 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		if s.hosts[id] == h {
 			delete(s.hosts, id)
 		}
-		closing := s.closed
 		s.mu.Unlock()
 		h.mu.Lock()
 		clients := make([]*clientConn, 0, len(h.clients))
@@ -229,22 +281,19 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		for _, cc := range clients {
 			cc.cancel()
-			if closing {
-				_ = cc.c.CloseNow()
-			} else {
-				_ = cc.c.Close(websocket.StatusGoingAway, "host offline")
-			}
+			_ = cc.c.CloseNow()
 		}
 		s.dropHostHooks(h)
 		s.cfg.Log.Info("host offline", "host", id)
 	}()
 	if old != nil {
-		old.cancel() // the same host reconnected; drop the stale link
-		old.c.Close(websocket.StatusGoingAway, "replaced")
+		old.cancel() // the same host reconnected; drop the stale link without blocking
+		_ = old.c.CloseNow()
 	}
 	if err := writeJSON(ctx, c, authMsg{OK: true, ID: id}); err != nil {
 		return
 	}
+	go h.writeLoop()
 	s.cfg.Log.Info("host online", "host", id)
 	go keepalive(ctx, c)
 	for {
@@ -282,11 +331,11 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 			case cc.send <- payload:
 			default:
 				cc.cancel()
-				cc.c.Close(websocket.StatusGoingAway, "slow client")
+				_ = cc.c.CloseNow()
 			}
 		case FrameClose:
 			cc.cancel()
-			cc.c.Close(websocket.StatusNormalClosure, "closed by host")
+			_ = cc.c.CloseNow()
 		}
 	}
 }
@@ -305,6 +354,7 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	defer c.CloseNow()
 	if h == nil {
 		c.Close(4404, "host offline")
 		return
@@ -327,9 +377,7 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		delete(h.clients, sid)
 		h.mu.Unlock()
-		wctx, wc := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = h.c.Write(wctx, websocket.MessageBinary, EncodeFrame(FrameClose, sid, nil))
-		wc()
+		h.writeClose(sid)
 		c.CloseNow()
 	}()
 	go func() {

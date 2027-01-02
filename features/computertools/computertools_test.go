@@ -1052,4 +1052,30 @@ func TestComputerStatePermissions(t *testing.T) {
 			t.Errorf("%s: GET /api/computer/state = %d, want %d", tc.name, got, tc.want)
 		}
 	}
+
+	// B-48: GET /api/computer (Overview) requires Admin, and PUT /api/computer/permissions
+	// enforces both Admin and AgentVisible.
+	doReq := func(method, path, tok, body string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := doReq("GET", "/api/computer", "member-desktop-tok", ""); got != http.StatusForbidden {
+		t.Fatalf("non-admin GET /api/computer = %d, want 403", got)
+	}
+	if got := doReq("GET", "/api/computer", "admin-desktop-tok", ""); got != http.StatusOK {
+		t.Fatalf("admin GET /api/computer = %d, want 200", got)
+	}
+	if got := doReq("PUT", "/api/computer/permissions", "member-desktop-tok", `{"agent":"`+e.a.ID()+`","app":"com.apple.Notes","permission":"allow"}`); got != http.StatusForbidden {
+		t.Fatalf("non-admin PUT /api/computer/permissions = %d, want 403", got)
+	}
 }

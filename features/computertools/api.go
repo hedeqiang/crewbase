@@ -97,19 +97,41 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
 		mobile := []string{"mobile", "im"}
-		knownAgent := func(id string) error {
-			if reg, ok := kernel.Lookup[*agent.Registry](c, agent.ServiceKey); ok {
-				if _, ok := reg.Get(id); !ok {
-					return gateway.NotFound()
-				}
+		knownAgent := func(r *gateway.Request, id string) error {
+			reg, ok := kernel.Lookup[*agent.Registry](c, agent.ServiceKey)
+			if !ok {
+				return nil
+			}
+			a, ok := reg.Get(id)
+			if !ok {
+				return gateway.NotFound()
+			}
+			if vis, ok := kernel.Lookup[interface {
+				Agent(string, *agent.Agent) bool
+			}](c, "access"); ok && !vis.Agent(r.DeviceID, a) {
+				return gateway.NotFound()
+			}
+			return nil
+		}
+		requireAdmin := func(r *gateway.Request) error {
+			if adm, ok := kernel.Lookup[interface{ Admin(string) bool }](c, "access"); ok && !adm.Admin(r.DeviceID) {
+				return &gateway.Error{Status: 403, Code: "forbidden", Message: "admin access required"}
 			}
 			return nil
 		}
 
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/computer",
-			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) { return s.Overview(ctx), nil }})
+			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				if err := requireAdmin(r); err != nil {
+					return nil, err
+				}
+				return s.Overview(ctx), nil
+			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/computer",
 			Validate: func(r *gateway.Request) error {
+				if err := requireAdmin(r); err != nil {
+					return err
+				}
 				var in struct {
 					Enabled *bool `json:"enabled"`
 				}
@@ -133,6 +155,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/computer/permissions",
 			Validate: func(r *gateway.Request) error {
+				if err := requireAdmin(r); err != nil {
+					return err
+				}
 				var in struct {
 					Agent, App, Permission string
 				}
@@ -147,7 +172,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				default:
 					return gateway.BadRequest("permission must be allow, ask or block")
 				}
-				return knownAgent(in.Agent)
+				return knownAgent(r, in.Agent)
 			},
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var in struct {
@@ -161,6 +186,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/computer/blocked",
 			Validate: func(r *gateway.Request) error {
+				if err := requireAdmin(r); err != nil {
+					return err
+				}
 				var in struct {
 					Key     string `json:"key"`
 					Blocked *bool  `json:"blocked"`
@@ -192,7 +220,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agents/{id}/computer/stop", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				if err := knownAgent(r.Params["id"]); err != nil {
+				if err := knownAgent(r, r.Params["id"]); err != nil {
 					return nil, err
 				}
 				s.Stop(r.Params["id"])
@@ -200,6 +228,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/computer/resume",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if err := requireAdmin(r); err != nil {
+					return nil, err
+				}
 				var in struct {
 					Agent string `json:"agent"`
 				}

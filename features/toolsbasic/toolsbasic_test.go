@@ -510,3 +510,64 @@ func TestBatchReadEvidenceAndContinuation(t *testing.T) {
 		t.Fatalf("children=%d", children)
 	}
 }
+
+func TestGuardDaemonSecretsAndSpillCaseFoldAndArray(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CREWBASE_HOME", home)
+	t.Setenv("TMPDIR", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(home, "vault"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "token"), []byte("super-secret-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "vault", "keys.enc"), []byte("enc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := setup(t, sandboxnone.Plugin)
+	// Register a tool with additionalProperties:true to exercise case-insensitive key lookup.
+	e.reg.Register(e.h.Root(), &tools.Tool{
+		Name:     "custom_reader",
+		Category: tools.CategoryRead,
+		PathArgs: []string{"path", "paths"},
+		Params:   map[string]any{"type": "object", "additionalProperties": true},
+		Execute:  func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("ok"), nil },
+	})
+	// Case-folded daemon secret paths (macOS APFS/HFS+ case bypass) must be denied even in host mode.
+	for _, target := range []string{
+		filepath.Join(home, "TOKEN"),
+		filepath.Join(home, "VAULT", "keys.enc"),
+		filepath.Join(home, "RELAY-KEY.PEM"),
+	} {
+		exe, _ := e.run("host", "read_file", map[string]any{"path": target})
+		if !exe.Denied {
+			t.Fatalf("expected guard denial for case-folded secret path %q, got %+v", target, exe)
+		}
+		// Uppercase JSON key "PATH" on a tool with additionalProperties:true must also be caught.
+		exe2, _ := e.run("host", "custom_reader", map[string]any{"PATH": target})
+		if !exe2.Denied {
+			t.Fatalf("expected guard denial for uppercase key PATH=%q, got %+v", target, exe2)
+		}
+	}
+	// Array-typed PathArgs (e.g. MCP read_multiple_files paths) must also be guarded.
+	exe, _ := e.run("host", "custom_reader", map[string]any{
+		"paths": []string{filepath.Join(home, "TOKEN")},
+	})
+	if !exe.Denied {
+		t.Fatalf("expected guard denial for array PathArgs targeting secret, got %+v", exe)
+	}
+	// Case-folded spill isolation: another session's spill dir with altered casing must be denied.
+	spillBase := toolsbasic.SpillBaseDir()
+	otherSpill := filepath.Join(spillBase, "sess-other", "out.txt")
+	if err := os.MkdirAll(filepath.Dir(otherSpill), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherSpill, []byte("other-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upperSpill := filepath.Join(filepath.Dir(spillBase), strings.ToUpper(filepath.Base(spillBase)), "sess-other", "out.txt")
+	exe, _ = e.run("sandbox", "read_file", map[string]any{"path": upperSpill})
+	if !exe.Denied {
+		t.Fatalf("expected guard denial for case-folded cross-session spill path %q, got %+v", upperSpill, exe)
+	}
+}

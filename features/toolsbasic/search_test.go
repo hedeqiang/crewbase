@@ -130,4 +130,24 @@ func TestGrepSearchRegexLiteralContextBinaryAndSymlinkSafety(t *testing.T) {
 		strings.Contains(exe.Result.Content, "leak.txt") || strings.Contains(exe.Result.Content, "bin.dat") {
 		t.Fatalf("unexpected files_only output:\n%s", exe.Result.Content)
 	}
+
+	// B-01: direct glob_files and grep_search calls must confine root/target to workspace roots
+	// even without runmode.Guard (e.g. traversal via x://../.. or outside absolute path).
+	outsideDir := filepath.Dir(outside)
+	outsideSecret := filepath.Join(outsideDir, "outside-secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("TOP_SECRET_OUTSIDE_CONTENT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{outsideDir, outsideSecret, "x://../../../../../../" + strings.TrimPrefix(outsideSecret, "/"), "leak.txt"} {
+		exe, _ = e.run(agent.ModeSandbox, "grep_search", map[string]any{"pattern": "TOP_SECRET", "path": p})
+		if !exe.Result.IsError || strings.Contains(exe.Result.Content, "TOP_SECRET") {
+			t.Fatalf("grep_search must reject outside path %q: %+v", p, exe.Result)
+		}
+	}
+	for _, p := range []string{outsideDir, "x://../../../../../../" + strings.TrimPrefix(outsideDir, "/")} {
+		exe, _ = e.run(agent.ModeReadOnly, "glob_files", map[string]any{"pattern": "**/*", "path": p})
+		if !exe.Result.IsError || strings.Contains(exe.Result.Content, "outside-secret.txt") {
+			t.Fatalf("glob_files must reject outside path %q: %+v", p, exe.Result)
+		}
+	}
 }

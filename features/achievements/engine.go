@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strconv"
@@ -176,6 +177,7 @@ type Service struct {
 	gw       *gateway.Gateway
 	now      func() time.Time
 
+	flushMu     sync.Mutex
 	mu          sync.Mutex
 	counters    map[string]map[string]*counterRow
 	badges      map[string]map[string]*badgeRow
@@ -257,7 +259,12 @@ func (s *Service) worker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			s.flushNow()
-			_ = s.store.close()
+			s.flushMu.Lock()
+			if s.store != nil {
+				_ = s.store.close()
+				s.store = nil
+			}
+			s.flushMu.Unlock()
 			return
 		case <-ticker.C:
 			s.flushNow()
@@ -307,7 +314,9 @@ func (s *Service) catchUpAll(ctx context.Context) {
 	if s.sessions == nil {
 		return
 	}
+	s.mu.Lock()
 	hadBefore := s.prefs["backfilled"] == "1"
+	s.mu.Unlock()
 	for _, m := range s.sessions.List() {
 		if ctx.Err() != nil {
 			return
@@ -367,6 +376,11 @@ func (s *Service) catchUpSessionLocked(sessID string, silent bool) []UnlockEvent
 }
 
 func (s *Service) flushNow() {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	if s.store == nil {
+		return
+	}
 	s.mu.Lock()
 	var p flushPayload
 	for scope, cm := range s.counters {
@@ -430,8 +444,26 @@ func (s *Service) flushNow() {
 	}
 	s.mu.Unlock()
 
-	if s.store != nil {
-		_ = s.store.flush(p)
+	if err := s.store.flush(p); err != nil {
+		slog.Warn("achievements: sqlite flush failed; restoring dirty flags", "err", err)
+		s.mu.Lock()
+		for _, c := range p.counters {
+			if row := s.counters[c.scope][c.key]; row != nil {
+				row.dirty = true
+			}
+		}
+		for _, b := range p.badges {
+			if row := s.badges[b.scope][b.id]; row != nil {
+				row.dirty = true
+			}
+		}
+		for _, cur := range p.cursors {
+			s.dirtyCursor[cur.src+":"+cur.cid] = true
+		}
+		for k := range p.prefs {
+			s.dirtyPrefs[k] = true
+		}
+		s.mu.Unlock()
 	}
 }
 

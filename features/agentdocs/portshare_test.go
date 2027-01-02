@@ -4,10 +4,15 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // Another program (Nacos uses 8848 too) listening on every address takes
@@ -75,17 +80,82 @@ func TestMovePortOffASharedPort(t *testing.T) {
 	s := &Service{dir: t.TempDir()}
 	s.st.Managed = m
 	s.st.Settings.URL = localURL(taken)
-	s.movePort(m)
-	if m.Port == taken || !portFree(m.Port) {
-		t.Fatalf("port: %d (was %d)", m.Port, taken)
+	got := s.movePort(m.Port)
+	if got == taken || !portFree(got) {
+		t.Fatalf("port: %d (was %d)", got, taken)
 	}
-	if s.st.Settings.URL != localURL(m.Port) {
+	if s.st.Settings.URL != localURL(got) {
 		t.Fatalf("url: %s", s.st.Settings.URL)
 	}
 	// a port nobody else uses stays
-	free := m.Port
-	s.movePort(m)
-	if m.Port != free {
-		t.Fatalf("moved off a free port: %d → %d", free, m.Port)
+	free := got
+	if after := s.movePort(free); after != free {
+		t.Fatalf("moved off a free port: %d → %d", free, after)
+	}
+}
+
+// B-23: Local() value-copies *Managed safely under concurrent updates,
+// disposeListeners prevents listener revival, and /api/agentdocs/embed
+// requires LocalOwner().
+func TestAgentDocsManagedRaceDisposeAndEmbedLocalOwner(t *testing.T) {
+	s := &Service{dir: t.TempDir()}
+	s.st.Managed = &Managed{Version: "v0.3.1", Port: 18848, Email: "a@b.c"}
+	s.st.Settings = Settings{URL: "http://127.0.0.1:18848", Wake: true}
+	s.st.Identities = map[string]Identity{"a1": {Agent: "a1", ID: "id1", Name: "A1"}}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_ = s.Local()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			s.mu.Lock()
+			s.st.Managed.Port = 18848 + (i % 3)
+			s.mu.Unlock()
+		}
+	}()
+	wg.Wait()
+
+	// After disposeListeners, restartListeners must not spawn new listeners.
+	s.disposeListeners()
+	s.restartListeners()
+	s.mu.Lock()
+	cancelAfterDispose := s.cancel
+	s.mu.Unlock()
+	if cancelAfterDispose != nil {
+		t.Fatal("restartListeners revived listeners after disposeListeners")
+	}
+
+	// /api/agentdocs/embed must reject paired desktop devices (!LocalOwner).
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	if _, err := h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": "owner-tok"}}); err != nil {
+		t.Fatal(err)
+	}
+	gw := kernel.Use[*gateway.Gateway](h.Root(), gateway.ServiceKey)
+	gw.AddVerifier(h.Root(), func(tok string) (string, string, bool) {
+		if tok == "paired-admin-tok" {
+			return "desktop", "dev-admin-1", true
+		}
+		return "", "", false
+	})
+	if err := h.Root().Provide(ServiceKey, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(APIPlugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/agentdocs/embed", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer paired-admin-tok")
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("paired desktop admin POST /api/agentdocs/embed = %d, want 403", rec.Code)
 	}
 }

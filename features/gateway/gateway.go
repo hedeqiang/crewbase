@@ -749,8 +749,10 @@ var Plugin = kernel.Register(kernel.Spec{
 		c.Go(func(ctx context.Context) {
 			go func() {
 				<-ctx.Done()
-				// End open SSE streams immediately so Shutdown does not wait the full timeout.
+				// End open SSE streams and hijacked mounted WebSockets immediately
+				// so Shutdown does not wait the full timeout or leave sockets open.
 				g.hub.Close()
+				g.closeWatchers()
 				sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				if err := srv.Shutdown(sctx); err != nil {

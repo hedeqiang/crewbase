@@ -2,6 +2,7 @@ package achievements
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -50,5 +51,56 @@ func TestCatchUpAllDoesNotLoadSessions(t *testing.T) {
 	svc.mu.Unlock()
 	if c := svc.cursors["session:"+ids[0]]; c != 3 || h.Loaded() {
 		t.Fatalf("cursor %d loaded %v", c, h.Loaded())
+	}
+}
+
+// B-07 & B-22: Concurrent catchUpAll + prefs writes + flushNow + store close
+// must be race-free, and a failed flush must restore dirty flags.
+func TestCatchUpPrefsRaceAndFlushErrorRecovery(t *testing.T) {
+	sdir := t.TempDir()
+	st, _ := session.NewStore(nil, sdir)
+	defer st.Close()
+	ss, _ := st.Create(session.Meta{Kind: "agent", Agents: []string{"nova"}})
+	_, _ = ss.Append(session.TypeToolResult, "nova", llm.ToolResult{Name: "read_file"})
+
+	svc, err := newService(t.TempDir(), st, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			svc.catchUpAll(context.Background())
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			svc.MarkSeen()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			svc.flushNow()
+		}
+	}()
+	wg.Wait()
+
+	// Closing the underlying DB before flushNow simulates a SQLite error:
+	// dirty flags must be restored rather than silently lost.
+	_ = svc.store.close()
+	svc.mu.Lock()
+	svc.prefs["retry_key"] = "v1"
+	svc.dirtyPrefs["retry_key"] = true
+	svc.mu.Unlock()
+	svc.flushNow()
+	svc.mu.Lock()
+	stillDirty := svc.dirtyPrefs["retry_key"]
+	svc.mu.Unlock()
+	if !stillDirty {
+		t.Fatal("expected dirtyPrefs flag to be restored after failed flush")
 	}
 }

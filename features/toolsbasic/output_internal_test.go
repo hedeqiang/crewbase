@@ -84,4 +84,11 @@ func TestSpillQuotaEvictionAndStaleDirCleanup(t *testing.T) {
 	if len(ents) != 1 || filepath.Join(SpillDir(call), ents[0].Name()) != newest {
 		t.Fatalf("expected only newest file to survive 1000-byte quota, got %d entries", len(ents))
 	}
+
+	// Single write exceeding spillMaxBytes must be rejected without writing to disk.
+	spillMaxBytes = 500
+	_, oversized, trunc := ClipOutput(call, "bash", strings.Repeat("q", 900), 200)
+	if !trunc || oversized != "" {
+		t.Fatalf("expected oversized single spill to be skipped, trunc=%v spill=%q", trunc, oversized)
+	}
 }

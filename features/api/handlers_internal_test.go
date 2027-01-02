@@ -91,6 +91,37 @@ func TestValidateResend(t *testing.T) {
 	}
 }
 
+// B-30: Case-variant JSON keys must not bypass validatePatchAgent.
+func TestValidatePatchAgentCaseVariantKeys(t *testing.T) {
+	h := &handlers{}
+	for _, tc := range []struct {
+		name   string
+		device string
+		raw    string
+		want   int
+	}{
+		{"uppercase MODE bogus", "desktop", `{"MODE":"bogus"}`, 400},
+		{"mixed ModelRefs bad", "desktop", `{"ModelRefs":["bad"]}`, 400},
+		{"mixed ProjectDir mobile", "mobile", `{"ProjectDir":"/etc"}`, 403},
+		{"mixed LocalAgent bad", "desktop", `{"LocalAgent":"bogus"}`, 400},
+		{"mixed WorktreeMode bad", "desktop", `{"WorktreeMode":"bogus"}`, 400},
+		{"mixed Avatar invalid", "desktop", `{"Avatar":"not-a-valid-avatar-url"}`, 400},
+		{"valid mixed case mode", "desktop", `{"MODE":"sandbox"}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := req(t, "/api/agents/a1", nil)
+			r.Device = tc.device
+			if tc.device == "desktop" {
+				r.HTTP.RemoteAddr = "127.0.0.1:12345"
+			}
+			r.Body = json.RawMessage(tc.raw)
+			if got := status(h.validatePatchAgent(r)); got != tc.want {
+				t.Fatalf("status %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateSessionEvents(t *testing.T) {
 	h := &handlers{}
 	for target, want := range map[string]int{

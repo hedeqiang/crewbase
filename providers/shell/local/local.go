@@ -16,12 +16,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/capabilities/shell"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/internal/netproxy"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -214,7 +217,10 @@ func (l *Local) run(ctx context.Context, conf sandbox.Confined, cwd string, time
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
 
-	stdout, stderr := newCapBuf(max), newCapBuf(max)
+	scrub := func(s string) string {
+		return redact.ScrubToolOutput(ctx, s)
+	}
+	stdout, stderr := newCapBuf(max, scrub), newCapBuf(max, scrub)
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		outR.Close()
@@ -301,19 +307,34 @@ func (l *Local) run(ctx context.Context, conf sandbox.Confined, cwd string, time
 	return res, nil
 }
 
-// capBuf keeps the first and last bytes of a stream up to max in total.
+const (
+	capBufOverlap     = 4096
+	syntheticPEMBegin = "-----BEGIN PRIVATE KEY-----\n"
+)
+
+var (
+	capPEMBeginRe = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`)
+	capPEMEndRe   = regexp.MustCompile(`-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`)
+)
+
+// capBuf keeps the first and last bytes of a stream up to max in total,
+// redacting before truncating boundaries and aligning cuts to UTF-8 rune starts.
 type capBuf struct {
-	mu      sync.Mutex
-	headMax int
-	tailMax int
-	head    []byte
-	tail    []byte
-	total   int64
+	mu        sync.Mutex
+	headMax   int
+	tailMax   int
+	head      []byte
+	tail      []byte
+	total     int64
+	scrub     func(string) string
+	headFinal bool
+	tailInPEM bool
+	didTrunc  bool
 }
 
-func newCapBuf(max int) *capBuf {
+func newCapBuf(max int, scrub func(string) string) *capBuf {
 	t := max / 4
-	return &capBuf{headMax: max - t, tailMax: t}
+	return &capBuf{headMax: max - t, tailMax: t, scrub: scrub}
 }
 
 func (c *capBuf) Write(p []byte) (int, error) {
@@ -321,45 +342,186 @@ func (c *capBuf) Write(p []byte) (int, error) {
 	defer c.mu.Unlock()
 	n := len(p)
 	c.total += int64(n)
-	if room := c.headMax - len(c.head); room > 0 {
-		k := min(room, len(p))
-		c.head = append(c.head, p[:k]...)
-		p = p[k:]
+	if !c.headFinal {
+		if room := c.headMax - len(c.head); room > 0 {
+			k := min(room, len(p))
+			c.head = append(c.head, p[:k]...)
+			p = p[k:]
+		}
 	}
 	if len(p) > 0 && c.tailMax > 0 {
 		c.tail = append(c.tail, p...)
-		if len(c.tail) > 2*c.tailMax {
-			c.tail = append(c.tail[:0], c.tail[len(c.tail)-c.tailMax:]...)
+		if len(c.tail) > c.tailMax {
+			c.didTrunc = true
+			if !c.headFinal {
+				c.finalizeHeadLocked()
+			}
+			if len(c.tail) > 2*c.tailMax {
+				c.compactTailLocked()
+			}
+		}
+	} else if len(p) > 0 && c.tailMax == 0 {
+		c.didTrunc = true
+		if !c.headFinal {
+			c.finalizeHeadLocked()
 		}
 	}
 	return n, nil
 }
 
-func (c *capBuf) kept() int64 {
-	return int64(len(c.head) + min(len(c.tail), c.tailMax))
+func (c *capBuf) finalizeHeadLocked() {
+	c.headFinal = true
+	headLen := len(c.head)
+	overlap := min(len(c.tail), capBufOverlap)
+	combinedBytes := make([]byte, 0, headLen+overlap)
+	combinedBytes = append(combinedBytes, c.head...)
+	combinedBytes = append(combinedBytes, c.tail[:overlap]...)
+	c.tailInPEM = updatePEMState(false, c.head)
+	// If a BEGIN (or END while in PEM) marker straddles len(c.head), treat PEM
+	// as open across the cut so any remaining fragment in tail is redacted.
+	for _, m := range capPEMBeginRe.FindAllIndex(combinedBytes, -1) {
+		if m[0] < headLen && m[1] > headLen {
+			c.tailInPEM = true
+			break
+		}
+	}
+	if c.tailInPEM {
+		for _, m := range capPEMEndRe.FindAllIndex(combinedBytes, -1) {
+			if m[0] < headLen && m[1] > headLen {
+				c.tailInPEM = true
+				break
+			}
+		}
+	}
+	if c.scrub != nil {
+		redacted := c.scrub(string(combinedBytes))
+		c.head = trimHeadUTF8([]byte(redacted), c.headMax)
+		return
+	}
+	c.head = trimHeadUTF8(c.head, c.headMax)
+}
+
+func (c *capBuf) compactTailLocked() {
+	drop := len(c.tail) - c.tailMax
+	if drop <= 0 {
+		return
+	}
+	nextInPEM := updatePEMState(c.tailInPEM, c.tail[:drop])
+	// If a BEGIN or END marker straddles drop, treat PEM as open across the cut
+	// so the remaining fragment is redacted when finalized.
+	for _, m := range capPEMBeginRe.FindAllIndex(c.tail, -1) {
+		if m[0] < drop && m[1] > drop {
+			nextInPEM = true
+			break
+		}
+	}
+	if c.tailInPEM {
+		for _, m := range capPEMEndRe.FindAllIndex(c.tail, -1) {
+			if m[0] < drop && m[1] > drop {
+				nextInPEM = true
+				break
+			}
+		}
+	}
+	if c.scrub != nil {
+		winStart := max(0, drop-512)
+		winEnd := min(len(c.tail), drop+512)
+		win := string(c.tail[winStart:winEnd])
+		if red := c.scrub(win); red != win {
+			updated := make([]byte, 0, winStart+len(red)+len(c.tail)-winEnd)
+			updated = append(updated, c.tail[:winStart]...)
+			updated = append(updated, red...)
+			updated = append(updated, c.tail[winEnd:]...)
+			c.tail = updated
+			drop = max(0, len(c.tail)-c.tailMax)
+		}
+	}
+	for drop < len(c.tail) && !utf8.RuneStart(c.tail[drop]) {
+		drop++
+	}
+	c.tail = append(c.tail[:0], c.tail[drop:]...)
+	c.tailInPEM = nextInPEM
 }
 
 func (c *capBuf) truncated() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.total > c.kept()
+	return c.didTrunc || c.total > int64(c.headMax+c.tailMax)
 }
 
 func (c *capBuf) String() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.didTrunc && c.total <= int64(c.headMax+c.tailMax) {
+		return string(c.head) + string(c.tail)
+	}
+	if !c.headFinal {
+		c.finalizeHeadLocked()
+	}
 	tail := c.tail
-	if len(tail) > c.tailMax {
-		tail = tail[len(tail)-c.tailMax:]
+	if c.scrub != nil && len(tail) > 0 {
+		rawTail := string(tail)
+		if c.tailInPEM {
+			rawTail = syntheticPEMBegin + rawTail
+		}
+		redTail := c.scrub(rawTail)
+		if c.tailInPEM {
+			redTail = strings.TrimPrefix(redTail, syntheticPEMBegin)
+		}
+		tail = []byte(redTail)
 	}
-	if c.total <= int64(len(c.head)+len(tail)) {
-		return string(c.head) + string(tail)
-	}
+	tail = trimTailUTF8(tail, c.tailMax)
 	var b bytes.Buffer
 	b.Write(c.head)
-	fmt.Fprintf(&b, "\n…[%d bytes truncated]…\n", c.total-int64(len(c.head)+len(tail)))
+	omitted := max(int64(0), c.total-int64(len(c.head)+len(tail)))
+	fmt.Fprintf(&b, "\n…[%d bytes truncated]…\n", omitted)
 	b.Write(tail)
 	return b.String()
+}
+
+func updatePEMState(inPEM bool, b []byte) bool {
+	begins := capPEMBeginRe.FindAllIndex(b, -1)
+	ends := capPEMEndRe.FindAllIndex(b, -1)
+	if len(begins) == 0 && len(ends) == 0 {
+		return inPEM
+	}
+	lastBegin := -1
+	if len(begins) > 0 {
+		lastBegin = begins[len(begins)-1][0]
+	}
+	lastEnd := -1
+	if len(ends) > 0 {
+		lastEnd = ends[len(ends)-1][0]
+	}
+	return lastBegin > lastEnd
+}
+
+func trimHeadUTF8(b []byte, maxBytes int) []byte {
+	if maxBytes <= 0 {
+		return nil
+	}
+	if len(b) <= maxBytes {
+		return b
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(b[i]) {
+		i--
+	}
+	return b[:i]
+}
+
+func trimTailUTF8(b []byte, maxBytes int) []byte {
+	if maxBytes <= 0 {
+		return nil
+	}
+	if len(b) <= maxBytes {
+		return b
+	}
+	i := len(b) - maxBytes
+	for i < len(b) && !utf8.RuneStart(b[i]) {
+		i++
+	}
+	return b[i:]
 }
 
 var _ shell.Shell = (*Local)(nil)

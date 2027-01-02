@@ -217,3 +217,28 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 		t.Fatal("expected mutating SLS analytic SQL to be blocked")
 	}
 }
+
+// B-28: 64-bit integers beyond ±2^53-1 must be preserved as exact strings,
+// never falling through to lossy float64.
+func TestNormalizeSLSValueLargeInt64(t *testing.T) {
+	for _, s := range []string{
+		"9007199254740992",
+		"9007199254740993",
+		"1234567890123456789",
+		"-9007199254740993",
+		"18446744073709551615",
+		"99999999999999999999999999",
+		"-99999999999999999999999999",
+	} {
+		got := normalizeSLSValue("order_id", s, true)
+		if gotStr, ok := got.(string); !ok || gotStr != s {
+			t.Fatalf("normalizeSLSValue(%q) = %#v (%T), want exact string", s, got, got)
+		}
+	}
+	if got := normalizeSLSValue("cnt", "9007199254740991", true); got != int64(9007199254740991) {
+		t.Fatalf("safe int64 = %#v (%T)", got, got)
+	}
+	if got := normalizeSLSValue("rate", "12.5", true); got != float64(12.5) {
+		t.Fatalf("float64 = %#v (%T)", got, got)
+	}
+}

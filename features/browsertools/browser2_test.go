@@ -640,3 +640,135 @@ func TestBrowserGuidanceInToolDescriptionNotGlobalPrompt(t *testing.T) {
 		}
 	}
 }
+
+// B-10 & B-48: Dynamic rules (RuleDeny / allowlist) must be enforced after
+// redirects/actions by leftAllowlist, IPv6/loopback host matching must use
+// bracketed host:port, and Local() must reject proxied requests.
+func TestBrowserDynamicRulesPostNavIPv6AndLocalProxyHeaders(t *testing.T) {
+	// 1. IPv6 and loopback normalization.
+	rs := newRulesStore("")
+	if err := rs.Set(RulesConfig{
+		Mode: "open",
+		ExecuteRules: []DomainRule{
+			{Pattern: "[::1]:3000", Action: RuleDeny},
+			{Pattern: "127.0.0.2:8080", Action: RuleDeny},
+			{Pattern: "dev.localhost:5173", Action: RuleDeny},
+			{Pattern: "evil.example.com", Action: RuleDeny},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		"http://[::1]:3000/secret",
+		"http://127.0.0.2:8080/admin",
+		"http://dev.localhost:5173/",
+		"https://evil.example.com/landing",
+	} {
+		if act, key := rs.Evaluate("sess1", u); act != RuleDeny {
+			t.Fatalf("Evaluate(%q) = (%q, %q), want deny", u, act, key)
+		}
+	}
+	if act, _ := rs.Evaluate("sess1", "http://[::1]:3001/ok"); act != RuleAllow {
+		t.Fatalf("different IPv6 port must be allowed, got %q", act)
+	}
+
+	// 2. Post-navigation redirect to RuleDeny site is caught by leftAllowlist.
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	mb := &mockVisualBrowser{
+		ctl:  browser.NewControl(h),
+		page: &mockVisualPage{url: "https://evil.example.com/redirected", title: "Evil"},
+	}
+	btSvc := &bt{c: h.Root(), b: mb, rules: rs, action: 5 * time.Second}
+	s, sctx, cancel, err := btSvc.session(context.Background(), tools.Call{Agent: "kai", Mode: agent.ModeSandbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if err := btSvc.leftAllowlist(sctx, tools.Call{Agent: "kai", Mode: agent.ModeSandbox}, s); err == nil {
+		t.Fatal("leftAllowlist must block post-redirect navigation to RuleDeny host")
+	}
+	if mb.page.url != "about:blank" {
+		t.Fatalf("page was not reset to about:blank after RuleDeny redirect: %q", mb.page.url)
+	}
+
+	// 3. Local() rejects proxy headers even on loopback desktop owner requests.
+	mkReq := func(hdrs map[string]string) *gateway.Request {
+		r, _ := http.NewRequest("POST", "http://127.0.0.1:7788/api/browser/open", nil)
+		r.RemoteAddr = "127.0.0.1:54321"
+		for k, v := range hdrs {
+			r.Header.Set(k, v)
+		}
+		return &gateway.Request{HTTP: r, Device: "desktop"}
+	}
+	if !Local(mkReq(nil)) {
+		t.Fatal("direct loopback desktop owner must be Local")
+	}
+	for _, hdr := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if Local(mkReq(map[string]string{hdr: "203.0.113.10"})) {
+			t.Fatalf("Local() must reject request with %s header", hdr)
+		}
+	}
+
+	// 4. screenshotTool, vaultFillTool, scrollTool, hoverTool, selectTool,
+	// pressKeyTool, and batchPartial must all enforce leftAllowlist on RuleDeny pages.
+	h2 := kernel.NewHost(nil)
+	t.Cleanup(h2.Close)
+	root := t.TempDir()
+	for _, l := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{approval.DesktopPlugin, nil},
+		{credentials.Plugin, map[string]any{"root": root}},
+	} {
+		if _, err := h2.Load(l.s, kernel.LoadOptions{Config: l.cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs := kernel.Use[*credentials.Service](h2.Root(), credentials.ServiceKey)
+	if err := cs.Set("vault:crewbase/pw", "SUPER_SECRET_PASSWORD_12345"); err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := kernel.Use[*session.Store](h2.Root(), session.ServiceKey).Create(session.Meta{Kind: "agent"})
+	mb2 := &mockVisualBrowser{
+		ctl:  browser.NewControl(h2),
+		page: &mockVisualPage{url: "https://evil.example.com/phish", title: "Phish", png: []byte("png")},
+	}
+	bt2 := &bt{c: h2.Root(), b: mb2, rules: rs, action: 5 * time.Second, max: 4000}
+	bt2.setRefs("kai", &pageRefs{refs: []ref{{frame: "", local: 1}}})
+	mkCall := func(name string, args any) tools.Call {
+		b, _ := json.Marshal(args)
+		return tools.Call{ID: "c1", Name: name, Args: b, Agent: "kai", Mode: agent.ModeSandbox, Session: ss}
+	}
+	checkDenied := func(name string, fn func(context.Context, tools.Call) (tools.Result, error), args any) {
+		t.Helper()
+		mb2.page.url = "https://evil.example.com/phish"
+		mb2.page.evalLog = nil
+		bt2.setRefs("kai", &pageRefs{refs: []ref{{frame: "", local: 1}}})
+		res, err := fn(context.Background(), mkCall(name, args))
+		if err != nil {
+			t.Fatalf("%s returned error: %v", name, err)
+		}
+		if !res.IsError || !strings.Contains(res.Content, "blocked by browser policy") {
+			t.Fatalf("%s bypassed leftAllowlist on RuleDeny page: %+v", name, res)
+		}
+		if mb2.page.url != "about:blank" {
+			t.Fatalf("%s did not reset page to about:blank: %q", name, mb2.page.url)
+		}
+	}
+	checkDenied(ToolScreenshot, bt2.screenshotTool, map[string]any{})
+	checkDenied(ToolVaultFill, bt2.vaultFillTool, map[string]any{"ref": 1, "secret_ref": "vault:crewbase/pw"})
+	if len(mb2.page.evalLog) != 0 {
+		t.Fatalf("vaultFillTool executed JS on denied page: %v", mb2.page.evalLog)
+	}
+	checkDenied(ToolScroll, bt2.scrollTool, map[string]any{"direction": "down"})
+	checkDenied(ToolHover, bt2.hoverTool, map[string]any{"ref": 1})
+	checkDenied(ToolSelect, bt2.selectTool, map[string]any{"ref": 1, "value": "x"})
+	checkDenied(ToolPressKey, bt2.pressKeyTool, map[string]any{"key": "Enter"})
+	// batchPartial (stopping early on unknown action) must also enforce leftAllowlist.
+	checkDenied(ToolActBatch, bt2.actBatchTool, map[string]any{"steps": []map[string]any{{"action": "bogus"}}})
+}

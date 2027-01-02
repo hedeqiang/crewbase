@@ -104,6 +104,7 @@ func TestArgsProtectCLIConfig(t *testing.T) {
 func TestArgsProtectOnlyInsideWritable(t *testing.T) {
 	t.Setenv("HOME", realDir(t)) // no data directory: its secret files add mounts
 	t.Setenv("CREWBASE_HOME", "")
+	t.Setenv("TMPDIR", realDir(t)) // no pre-existing spill directory in host TMPDIR
 	ws, other := realDir(t), realDir(t)
 	os.MkdirAll(filepath.Join(other, ".claude"), 0o755)
 	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws},
@@ -118,12 +119,37 @@ func TestArgsProtectOnlyInsideWritable(t *testing.T) {
 func TestArgsReadOnlyWorkspaceInWritableTemp(t *testing.T) {
 	tmp := realDir(t)
 	ws := filepath.Join(tmp, "ws")
+	extra := realDir(t)
 	os.MkdirAll(ws, 0o755)
-	p := sandbox.PolicyFor(agent.ModeReadOnly, ws, nil)
-	args := bubblewrap.New(bubblewrap.Config{}).Args(p, ws, []string{"TMPDIR=" + tmp})
-	bind, ro := index(args, "--bind-try", tmp, tmp), index(args, "--ro-bind", ws, ws)
-	if bind < 0 || ro < bind {
-		t.Fatalf("read-only workspace inside a writable TMPDIR must be re-bound read-only: %q", args)
+	spill := filepath.Join(tmp, "crewbase-tool-outputs")
+	os.MkdirAll(spill, 0o700)
+
+	// B-03: In ModeReadOnly, neither TMPDIR nor ExtraWritable may be bound writable,
+	// and crewbase-tool-outputs must still be masked with --tmpfs/--remount-ro.
+	pRO := sandbox.PolicyFor(agent.ModeReadOnly, ws, nil)
+	argsRO := bubblewrap.New(bubblewrap.Config{ExtraWritable: []string{extra}}).Args(pRO, ws, []string{"TMPDIR=" + tmp})
+	if index(argsRO, "--bind-try", tmp, tmp) >= 0 {
+		t.Fatalf("read-only mode must not bind TMPDIR writable: %q", argsRO)
+	}
+	if index(argsRO, "--bind-try", extra, extra) >= 0 {
+		t.Fatalf("read-only mode must not bind ExtraWritable writable: %q", argsRO)
+	}
+	if index(argsRO, "--tmpfs", spill, "--remount-ro", spill) < 0 {
+		t.Fatalf("read-only mode must mask crewbase-tool-outputs: %q", argsRO)
+	}
+
+	// In ModeWorkspaceWrite, TMPDIR and ExtraWritable are bound writable,
+	// and crewbase-tool-outputs is still masked afterwards.
+	pRW := sandbox.PolicyFor(agent.ModeSandbox, ws, nil)
+	argsRW := bubblewrap.New(bubblewrap.Config{ExtraWritable: []string{extra}}).Args(pRW, ws, []string{"TMPDIR=" + tmp})
+	bindTmp := index(argsRW, "--bind-try", tmp, tmp)
+	bindExtra := index(argsRW, "--bind-try", extra, extra)
+	maskSpill := index(argsRW, "--tmpfs", spill, "--remount-ro", spill)
+	if bindTmp < 0 || bindExtra < 0 {
+		t.Fatalf("workspace-write mode must bind TMPDIR and ExtraWritable: %q", argsRW)
+	}
+	if maskSpill < bindTmp {
+		t.Fatalf("workspace-write mode must mask crewbase-tool-outputs after binding TMPDIR: %q", argsRW)
 	}
 }
 

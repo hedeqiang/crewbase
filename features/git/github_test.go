@@ -198,6 +198,37 @@ func TestGitHubRESTErrorCodes(t *testing.T) {
 	}
 }
 
+type nilRequestRoundTripper struct{}
+
+func (nilRequestRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Link": []string{`<https://api.github.com/next>; rel="next"`}},
+		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+		Request:    nil,
+	}, nil
+}
+
+// B-33: doRaw must not panic when a custom RoundTripper returns resp.Request == nil.
+func TestGitHubDoRawNilRespRequest(t *testing.T) {
+	c := &ghClient{
+		host: "github.com",
+		repo: gitcli.Remote{Host: "github.com", Owner: "acme", Repo: "api"},
+		restCfg: &ghRESTConfig{
+			BaseURL:   "https://api.github.com",
+			AuthToken: "tok",
+			Transport: nilRequestRoundTripper{},
+		},
+	}
+	b, reqURL, _, err := c.doRaw(context.Background(), http.MethodGet, "/repos/acme/api", nil)
+	if err != nil {
+		t.Fatalf("doRaw with nil resp.Request failed: %v", err)
+	}
+	if reqURL != "" || string(b) != `{"ok":true}` {
+		t.Fatalf("unexpected result: reqURL=%q body=%q", reqURL, string(b))
+	}
+}
+
 func TestGitHubRESTHostRoutingAndGHE(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -32,18 +32,30 @@ var Plugin = kernel.Register(kernel.Spec{
 		s := &Service{c: c, dir: cfg.Dir, agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), client: &http.Client{Timeout: 70 * time.Second}}
 		s.load()
 		// Disposers run in LIFO order: register stopLocal first so
-		// stopListeners runs before it, closing long-poll HTTP requests
+		// disposeListeners runs before it, closing long-poll HTTP requests
 		// immediately and letting open-agent-docs exit cleanly on SIGTERM.
 		c.Defer(s.stopLocal)
-		c.Defer(s.stopListeners)
-		// new agents get their identity; deleted ones lose it
+		c.Defer(s.disposeListeners)
+		// new agents get their identity; deleted ones lose it (coalesced, bound to c.Context)
+		resyncCh := make(chan struct{}, 1)
 		resync := func() {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				s.Sync(ctx)
-			}()
+			select {
+			case resyncCh <- struct{}{}:
+			default:
+			}
 		}
+		c.Go(func(ctx context.Context) {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-resyncCh:
+					tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					s.Sync(tctx)
+					cancel()
+				}
+			}
+		})
 		agent.Created.Listen(c, func(_ context.Context, _ *agent.Agent) (struct{}, error) {
 			resync()
 			return struct{}{}, nil
@@ -193,9 +205,12 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				defer cancel()
 				return gateway.ClientResult(s.UpdateLocal(ctx))
 			}})
-		// desktop only: the session goes to the browser of the computer the docs run on
+		// local owner only: the session cookie goes to the host owner's browser
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs/embed",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				if !r.LocalOwner() {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "embedded docs sign-in is only available to the local owner"}
+				}
 				e, ck := s.EmbedFor(ctx, r.HTTP)
 				rp := &gateway.Reply{Data: e}
 				if ck != nil {

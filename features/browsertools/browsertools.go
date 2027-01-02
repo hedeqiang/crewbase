@@ -88,23 +88,43 @@ func (t *bt) allowedURL(call tools.Call, raw string) error {
 }
 
 // leftAllowlist sends the page back to about:blank when an action (a
-// click, back) took it to a host outside the allowlist.
+// redirect, click, submit, back, batch) took it to a host outside the static
+// allowlist or disallowed by dynamic browser rules.
 func (t *bt) leftAllowlist(ctx context.Context, call tools.Call, s *browser.Session) error {
-	if !t.confined(call) {
+	confined := t.confined(call)
+	if !confined && t.rules == nil {
 		return nil
 	}
 	cur, _, err := s.Location(ctx)
 	if err != nil {
 		return nil
 	}
-	if strings.HasPrefix(cur, "chrome-error:") {
-		// the request filter refused the page itself
-		_ = s.Navigate(ctx, "about:blank")
-		return fmt.Errorf("that page is outside this agent's allowed hosts (%s) and was blocked; ask the user to add it or to switch to host mode", strings.Join(t.allow, ", "))
+	if confined {
+		if strings.HasPrefix(cur, "chrome-error:") {
+			// the request filter refused the page itself
+			_ = s.Navigate(ctx, "about:blank")
+			return fmt.Errorf("that page is outside this agent's allowed hosts (%s) and was blocked; ask the user to add it or to switch to host mode", strings.Join(t.allow, ", "))
+		}
+		if err := t.allowedURL(call, cur); err != nil {
+			_ = s.Navigate(ctx, "about:blank")
+			return err
+		}
 	}
-	if err := t.allowedURL(call, cur); err != nil {
-		_ = s.Navigate(ctx, "about:blank")
-		return err
+	if t.rules != nil && cur != "" && cur != "about:blank" {
+		sessID := ""
+		if call.Session != nil {
+			sessID = call.Session.ID()
+		}
+		action, hostKey := t.rules.Evaluate(sessID, cur)
+		if action == RuleDeny || action == RuleAsk {
+			t.rules.RecordBlocked(call.Agent, cur)
+			_ = s.Navigate(ctx, "about:blank")
+			if action == RuleDeny {
+				return fmt.Errorf("navigation to %s was blocked by browser policy (denied domain)", hostKey)
+			}
+			return fmt.Errorf("navigation to %s requires explicit approval; use browser_open directly to request access", hostKey)
+		}
+		t.rules.RecordVisited(call.Agent, cur)
 	}
 	return nil
 }
@@ -275,7 +295,7 @@ func (t *bt) open(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil { // e.g. a redirect
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, "", "open", "打开 "+textutil.TruncateBytes(safeURL(u), 60), 0, 0, started)
+	return t.snapWithStep(ctx, call, s, "", "open", "打开 "+textutil.TruncateBytes(safeURL(u), 60), 0, 0, started)
 }
 
 func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -284,6 +304,9 @@ func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, e
 		return fail(err)
 	}
 	defer cancel()
+	if err := t.leftAllowlist(ctx, call, s); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	res, err := t.snap(ctx, s, "")
 	if err != nil || res.IsError {
 		return res, err
@@ -359,7 +382,7 @@ func (t *bt) click(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Clicked [%d].\n", n), "click", fmt.Sprintf("点击 [%d]", n), clickX, clickY, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Clicked [%d].\n", n), "click", fmt.Sprintf("点击 [%d]", n), clickX, clickY, started)
 }
 
 // clickInFrame clicks a ref inside an iframe with the real mouse. The
@@ -470,7 +493,7 @@ func (t *bt) typeTool(ctx context.Context, call tools.Call) (tools.Result, error
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, prefix, "type", fmt.Sprintf("输入到 [%d]", n), 0, 0, started)
+	return t.snapWithStep(ctx, call, s, prefix, "type", fmt.Sprintf("输入到 [%d]", n), 0, 0, started)
 }
 
 func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -493,7 +516,7 @@ func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, "Went back.\n", "back", "返回上一页", 0, 0, started)
+	return t.snapWithStep(ctx, call, s, "Went back.\n", "back", "返回上一页", 0, 0, started)
 }
 
 // safeURL drops the query and fragment (they can carry login tokens).

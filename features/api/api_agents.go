@@ -267,25 +267,60 @@ func (h *handlers) getAgentView(_ context.Context, r *gateway.Request) (any, err
 	return view(a), nil
 }
 
+// patchAgentRequest is the shared payload decoded by both validatePatchAgent
+// and patchAgent so JSON case-insensitivity cannot bypass validation.
+type patchAgentRequest struct {
+	Name   *string   `json:"name"`
+	Role   *string   `json:"role"`
+	Mode   *string   `json:"mode"`
+	Color  *string   `json:"color"`
+	Shape  *string   `json:"shape"`
+	Face   *string   `json:"face"`
+	Avatar *string   `json:"avatar"`
+	Vendor *string   `json:"vendor"`
+	Folder *string   `json:"folder"`
+	Models *[]string `json:"modelRefs"`
+	// LocalAgent switches between built-in models ("") and a local CLI
+	// driver ("codex" | "antigravity" | "claude-code").
+	LocalAgent *string `json:"localAgent"`
+	// WorktreeMode switches between "" (default), "isolated" and "shared".
+	WorktreeMode *string `json:"worktreeMode"`
+	// Session is where the person changed it (the timeline
+	// that records a new first model); "" = the agent's own.
+	Session     string    `json:"session"`
+	NativeTools *[]string `json:"nativeTools"`
+	// Connectors: the connectors (by name) the agent may use;
+	// null = every connector its scope allows.
+	Connectors json.RawMessage `json:"connectors"`
+	// ProjectDir: a folder to work in ("" = the agent's own workspace)
+	ProjectDir *string `json:"projectDir"`
+	// ToolSearch: "" (auto) | always | never; AlwaysLoad: tool
+	// names or groups loaded from the start.
+	CompactAt  *int      `json:"compactAt"`
+	ToolSearch *string   `json:"toolSearch"`
+	AlwaysLoad *[]string `json:"alwaysLoad"`
+}
+
 // validatePatchAgent checks the model refs, mode and avatar of an agent PATCH.
 func (h *handlers) validatePatchAgent(r *gateway.Request) error {
-	var b map[string]any
+	var b patchAgentRequest
 	if err := r.Decode(&b); err != nil {
 		return err
 	}
-	if refs, ok := b["modelRefs"].([]any); ok {
+	if b.Models != nil {
 		// only a model the change adds is checked: one the agent
 		// already has stays where it is in the order even when
 		// its provider no longer lists it (the pick moves to the
 		// front and the rest are sent back as they were)
 		had := map[string]bool{}
-		if a, err := h.getAgent(r); err == nil {
-			for _, m := range a.Spec().Models {
-				had[m.String()] = true
+		if h.agents != nil {
+			if a, err := h.getAgent(r); err == nil {
+				for _, m := range a.Spec().Models {
+					had[m.String()] = true
+				}
 			}
 		}
-		for _, x := range refs {
-			s, _ := x.(string)
+		for _, s := range *b.Models {
 			ref, err := llm.ParseRef(s)
 			if err != nil {
 				return gateway.BadRequest("%v", err)
@@ -298,51 +333,50 @@ func (h *handlers) validatePatchAgent(r *gateway.Request) error {
 			}
 		}
 	}
-	if m, ok := b["mode"].(string); ok && m != agent.ModeReadOnly && m != agent.ModeAsk && m != agent.ModeSandbox && m != agent.ModeHost {
-		return gateway.BadRequest("unknown mode %q", m)
+	if b.Mode != nil {
+		m := *b.Mode
+		if m != agent.ModeReadOnly && m != agent.ModeAsk && m != agent.ModeSandbox && m != agent.ModeHost {
+			return gateway.BadRequest("unknown mode %q", m)
+		}
 	}
-	if raw, ok := b["localAgent"]; ok && raw != nil {
-		la, isStr := raw.(string)
-		if !isStr || !agent.ValidLocalAgent(la) {
-			return gateway.BadRequest("unknown local agent %v", raw)
+	if b.LocalAgent != nil {
+		la := *b.LocalAgent
+		if !agent.ValidLocalAgent(la) {
+			return gateway.BadRequest("unknown local agent %v", la)
 		}
 		if la != "" && !h.isHostOwner(r) {
 			return &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "local CLI agents belong to the host owner only"}
 		}
-		if a, err := h.getAgent(r); err == nil && a.Spec().Primary && la != "" {
-			return gateway.BadRequest("the primary assistant uses built-in models")
+		if h.agents != nil {
+			if a, err := h.getAgent(r); err == nil && a.Spec().Primary && la != "" {
+				return gateway.BadRequest("the primary assistant uses built-in models")
+			}
 		}
 	}
-	if raw, ok := b["worktreeMode"]; ok && raw != nil {
+	if b.WorktreeMode != nil {
 		if !h.isHostOwner(r) {
 			return &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "only the host owner can change worktree isolation"}
 		}
-		wm, isStr := raw.(string)
-		if !isStr || !agent.ValidWorktreeMode(wm) {
-			return gateway.BadRequest("unknown worktree mode %v", raw)
+		if !agent.ValidWorktreeMode(*b.WorktreeMode) {
+			return gateway.BadRequest("unknown worktree mode %v", *b.WorktreeMode)
 		}
 	}
-	if raw, ok := b["projectDir"]; ok && raw != nil && r.Device != "desktop" {
+	if b.ProjectDir != nil && r.Device != "desktop" {
 		return &gateway.Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"}
 	}
 	// the avatar as it would be after the change
-	_, hasAvatar := b["avatar"]
-	_, hasVendor := b["vendor"]
-	if hasAvatar || hasVendor {
+	if b.Avatar != nil || b.Vendor != nil {
 		var look agent.Spec
-		if a, err := h.getAgent(r); err == nil {
-			look = a.Spec()
+		if h.agents != nil {
+			if a, err := h.getAgent(r); err == nil {
+				look = a.Spec()
+			}
 		}
-		for k, dst := range map[string]*string{"avatar": &look.Avatar, "vendor": &look.Vendor} {
-			v, ok := b[k]
-			if !ok || v == nil {
-				continue
-			}
-			s, isStr := v.(string)
-			if !isStr {
-				return gateway.BadRequest("%s must be a string", k)
-			}
-			*dst = s
+		if b.Avatar != nil {
+			look.Avatar = *b.Avatar
+		}
+		if b.Vendor != nil {
+			look.Vendor = *b.Vendor
 		}
 		if err := agent.ValidAvatar(look.Avatar, look.Vendor); err != nil {
 			return gateway.BadRequest("%v", err)
@@ -357,37 +391,7 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 	if err != nil {
 		return nil, err
 	}
-	var b struct {
-		Name   *string   `json:"name"`
-		Role   *string   `json:"role"`
-		Mode   *string   `json:"mode"`
-		Color  *string   `json:"color"`
-		Shape  *string   `json:"shape"`
-		Face   *string   `json:"face"`
-		Avatar *string   `json:"avatar"`
-		Vendor *string   `json:"vendor"`
-		Folder *string   `json:"folder"`
-		Models *[]string `json:"modelRefs"`
-		// LocalAgent switches between built-in models ("") and a local CLI
-		// driver ("codex" | "antigravity" | "claude-code").
-		LocalAgent *string `json:"localAgent"`
-		// WorktreeMode switches between "" (default), "isolated" and "shared".
-		WorktreeMode *string `json:"worktreeMode"`
-		// Session is where the person changed it (the timeline
-		// that records a new first model); "" = the agent's own.
-		Session     string    `json:"session"`
-		NativeTools *[]string `json:"nativeTools"`
-		// Connectors: the connectors (by name) the agent may use;
-		// null = every connector its scope allows.
-		Connectors json.RawMessage `json:"connectors"`
-		// ProjectDir: a folder to work in ("" = the agent's own workspace)
-		ProjectDir *string `json:"projectDir"`
-		// ToolSearch: "" (auto) | always | never; AlwaysLoad: tool
-		// names or groups loaded from the start.
-		CompactAt  *int      `json:"compactAt"`
-		ToolSearch *string   `json:"toolSearch"`
-		AlwaysLoad *[]string `json:"alwaysLoad"`
-	}
+	var b patchAgentRequest
 	if err := r.Decode(&b); err != nil {
 		return nil, err
 	}

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -41,18 +40,13 @@ func Caller(r *gateway.Request) string {
 }
 
 // Local reports whether the request comes from the desktop on the machine
-// running Crewbase (the local token over loopback), where a browser window
-// would be visible.
+// running Crewbase (the local owner token over loopback with no proxy headers),
+// where a browser window would be visible.
 func Local(r *gateway.Request) bool {
-	if r.Device != "desktop" || r.DeviceID != "" || r.HTTP == nil {
+	if r == nil || !r.LocalOwner() {
 		return false
 	}
-	host, _, err := net.SplitHostPort(r.HTTP.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return r.HTTP.Header.Get("X-Real-Ip") == ""
 }
 
 // Screenshot is the takeover view frame returned by the API.
@@ -355,6 +349,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/browser/open",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if !Local(r) {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "built-in browser open is only available on the local desktop computer"}
+				}
 				var in struct {
 					URL string `json:"url"`
 				}
@@ -371,7 +368,10 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return map[string]any{"ok": true}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/browser/clear-history",
-			Handle: func(_ context.Context, _ *gateway.Request) (any, error) {
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if !Local(r) {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "clearing browser history is only available on the local desktop computer"}
+				}
 				ec, ok := b.(browser.EngineController)
 				if !ok {
 					return nil, gateway.Conflict("built-in browser is not active")
@@ -493,8 +493,9 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	ctx, cancel := context.WithCancel(auth.Hold(r.Context()))
+	baseCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	ctx := auth.Hold(baseCtx)
 
 	var writeMu sync.Mutex
 	writeJSON := func(v any) error {
