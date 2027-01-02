@@ -3,7 +3,7 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
-## 0.11.0
+## 0.10.1
 
 **对话里的密钥保护与飞书群聊体验全面升级。** 粘贴或输入 API Key、令牌等敏感信息时，Crewbase 会自动提醒并一键存入 Vault；飞书与 Lark 群聊支持在原话题下连续回复，长对话和复杂任务的缓存命中率与稳定性同步提升。
 
