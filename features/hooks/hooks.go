@@ -257,8 +257,6 @@ func (s *Service) Get(id string) (Hook, bool) {
 // Save creates (id == "") or updates a hook.
 func (s *Service) Save(id string, in HookInput) (Hook, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	now := s.now().UTC()
 	var h Hook
 	idx := -1
@@ -271,6 +269,7 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 			}
 		}
 		if idx < 0 {
+			s.mu.Unlock()
 			return Hook{}, ErrNotFound
 		}
 	} else {
@@ -309,12 +308,15 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 	}
 
 	if h.Name == "" {
+		s.mu.Unlock()
 		return Hook{}, &ValidationError{Msg: "hook name is required"}
 	}
 	if !isValidEvent(h.Event) {
+		s.mu.Unlock()
 		return Hook{}, &ValidationError{Msg: fmt.Sprintf("invalid hook event %q (want PreToolUse, PostToolUse, or Stop)", h.Event)}
 	}
 	if h.Command == "" {
+		s.mu.Unlock()
 		return Hook{}, &ValidationError{Msg: "hook command is required"}
 	}
 	if h.TimeoutSec <= 0 {
@@ -328,11 +330,15 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 	}
 	cm, err := compileMatcher(h.Matcher)
 	if err != nil {
+		s.mu.Unlock()
 		return Hook{}, &ValidationError{Msg: fmt.Sprintf("invalid matcher regex: %v", err)}
 	}
 	h.UpdatedAt = now
 
+	var prevHook Hook
+	prevCM, hadCM := s.compiled[h.ID]
 	if idx >= 0 {
+		prevHook = s.hooks[idx]
 		s.hooks[idx] = h
 	} else {
 		s.hooks = append(s.hooks, h)
@@ -343,8 +349,20 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 		delete(s.compiled, h.ID)
 	}
 	if err := s.saveLocked(); err != nil {
+		if idx >= 0 {
+			s.hooks[idx] = prevHook
+		} else {
+			s.hooks = s.hooks[:len(s.hooks)-1]
+		}
+		if hadCM {
+			s.compiled[h.ID] = prevCM
+		} else {
+			delete(s.compiled, h.ID)
+		}
+		s.mu.Unlock()
 		return Hook{}, err
 	}
+	s.mu.Unlock()
 	s.emitChanged()
 	return h, nil
 }
@@ -352,7 +370,6 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 // Delete removes a hook by ID.
 func (s *Service) Delete(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	idx := -1
 	for i := range s.hooks {
 		if s.hooks[i].ID == id {
@@ -361,13 +378,22 @@ func (s *Service) Delete(id string) error {
 		}
 	}
 	if idx < 0 {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
+	prevHooks := append([]Hook(nil), s.hooks...)
+	prevCM, hadCM := s.compiled[id]
 	s.hooks = append(s.hooks[:idx], s.hooks[idx+1:]...)
 	delete(s.compiled, id)
 	if err := s.saveLocked(); err != nil {
+		s.hooks = prevHooks
+		if hadCM {
+			s.compiled[id] = prevCM
+		}
+		s.mu.Unlock()
 		return err
 	}
+	s.mu.Unlock()
 	s.emitChanged()
 	return nil
 }
@@ -681,14 +707,14 @@ func (s *Service) execHook(ctx context.Context, h Hook, p hookPayload, workdir s
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			res.ExitCode = -1
+			res.Error = fmt.Sprintf("hook timed out after %ds", int(timeout.Seconds()))
+		} else if errors.As(err, &exitErr) {
 			res.ExitCode = exitErr.ExitCode()
 			if res.ExitCode == blockExitCode {
 				res.Blocked = true
 			}
-		} else if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			res.ExitCode = -1
-			res.Error = fmt.Sprintf("hook timed out after %ds", int(timeout.Seconds()))
 		} else {
 			res.ExitCode = -1
 			res.Error = err.Error()

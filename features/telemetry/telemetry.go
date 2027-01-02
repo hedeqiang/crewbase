@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -164,9 +165,16 @@ type Service struct {
 
 	mu      sync.Mutex
 	turnsOn map[string]*turnState // session/agent → open turn
-	toolsOn map[string]trace.Span // call id → open tool span
+	toolsOn map[string]toolSpan   // call id → open tool span
 	input   map[string]string     // session/agent → last user text (content mode)
 }
+
+type toolSpan struct {
+	span    trace.Span
+	turnKey string
+}
+
+const maxPendingInputs = 1024
 
 type turnState struct {
 	ctx     context.Context
@@ -194,19 +202,32 @@ func (s *Service) shutdown() {
 		ts.span.End()
 	}
 	for _, sp := range s.toolsOn {
-		sp.End()
+		sp.span.End()
 	}
-	s.turnsOn, s.toolsOn = map[string]*turnState{}, map[string]trace.Span{}
+	s.turnsOn, s.toolsOn, s.input = map[string]*turnState{}, map[string]toolSpan{}, map[string]string{}
 	s.mu.Unlock()
 	_ = s.tp.Shutdown(ctx)
 	_ = s.mp.Shutdown(ctx)
+}
+
+func (s *Service) closeTurnToolsLocked(turnKey string, at trace.SpanEndEventOption) {
+	for id, ts := range s.toolsOn {
+		if ts.turnKey == turnKey {
+			ts.span.End(at)
+			delete(s.toolsOn, id)
+		}
+	}
 }
 
 func clip(s string) string {
 	if len(s) <= maxContent {
 		return s
 	}
-	return s[:maxContent] + "…"
+	i := maxContent
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i] + "…"
 }
 
 func modelAttrs(m llm.ModelRef) []attribute.KeyValue {
@@ -295,6 +316,9 @@ func (s *Service) onEvent(a session.Appended) {
 		if s.cfg.IncludeContent {
 			var m session.UserMessage
 			if e.Decode(&m) == nil {
+				if len(s.input) >= maxPendingInputs {
+					clear(s.input)
+				}
 				s.input[a.Session+"/"+m.To] = m.Text
 			}
 		}
@@ -302,6 +326,10 @@ func (s *Service) onEvent(a session.Appended) {
 		var d agentloop.TurnStart
 		_ = e.Decode(&d)
 		if old := s.turnsOn[key]; old != nil {
+			s.closeTurnToolsLocked(key, at)
+			if old.step != nil {
+				old.step.End(at)
+			}
 			old.span.End(at)
 		}
 		attrs := append([]attribute.KeyValue{
@@ -317,6 +345,8 @@ func (s *Service) onEvent(a session.Appended) {
 		ctx, sp := s.tracer.Start(bg, "crewbase.turn", at, trace.WithAttributes(attrs...), trace.WithSpanKind(trace.SpanKindInternal))
 		s.turnsOn[key] = &turnState{ctx: ctx, span: sp, start: e.Time, model: d.Model}
 	case session.TypeStepStart:
+		s.closeTurnToolsLocked(key, at)
+		delete(s.input, key)
 		ts := s.turnsOn[key]
 		if ts == nil {
 			return
@@ -371,18 +401,19 @@ func (s *Service) onEvent(a session.Appended) {
 			attrs = append(attrs, attribute.String("crewbase.tool.args", clip(string(d.Call.Args))))
 		}
 		_, sp := s.tracer.Start(parent, "crewbase.tool "+d.Call.Name, at, trace.WithAttributes(attrs...))
-		s.toolsOn[d.Call.ID] = sp
+		s.toolsOn[d.Call.ID] = toolSpan{span: sp, turnKey: key}
 	case session.TypeToolResult:
 		var d llm.ToolResult
 		if e.Decode(&d) != nil {
 			return
 		}
 		s.toolsN.Add(bg, 1, metric.WithAttributes(attribute.String("gen_ai.tool.name", d.Name), attribute.Bool("error", d.IsError)))
-		sp, ok := s.toolsOn[d.CallID]
+		ts, ok := s.toolsOn[d.CallID]
 		if !ok {
 			return
 		}
 		delete(s.toolsOn, d.CallID)
+		sp := ts.span
 		sp.SetAttributes(attribute.Bool("crewbase.tool.error", d.IsError))
 		if s.cfg.IncludeContent {
 			sp.SetAttributes(attribute.String("crewbase.tool.result", clip(d.Content)))
@@ -440,6 +471,8 @@ func (s *Service) onEvent(a session.Appended) {
 				attribute.Bool("crewbase.verification.reviewed", d.Verification.Reviewed),
 			))
 		}
+		s.closeTurnToolsLocked(key, at)
+		delete(s.input, key)
 		ts := s.turnsOn[key]
 		if ts == nil {
 			return
@@ -524,8 +557,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			tp: sdktrace.NewTracerProvider(sdktrace.WithBatcher(texp), sdktrace.WithResource(res)),
 			mp: sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
 				sdkmetric.WithReader(sdkmetric.NewPeriodicReader(mexp, sdkmetric.WithInterval(time.Duration(cfg.MetricIntervalSeconds)*time.Second)))),
-			turnsOn: map[string]*turnState{}, toolsOn: map[string]trace.Span{}, input: map[string]string{},
+			turnsOn: map[string]*turnState{}, toolsOn: map[string]toolSpan{}, input: map[string]string{},
 		}
+		c.Defer(s.shutdown)
 		// The providers are private: the global otel providers are left
 		// untouched so embedding programs keep their own.
 		s.tracer = s.tp.Tracer("github.com/hedeqiang/crewbase")
@@ -557,7 +591,6 @@ var Plugin = kernel.Register(kernel.Spec{
 		if s.toolsN, err = meter.Int64Counter("crewbase.tool.calls", metric.WithDescription("Tool calls by tool and outcome")); err != nil {
 			return err
 		}
-		c.Defer(s.shutdown)
 		session.OnEvent.Listen(c, s.onEvent)
 		llm.ExtraCallEnded.Listen(c, s.onExtraCall)
 		return c.Provide(ServiceKey, s)

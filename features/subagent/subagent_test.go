@@ -595,6 +595,7 @@ func TestBackgroundDelegateRedactsSecretAcrossBoundary(t *testing.T) {
 func TestBackgroundDelegateLayeredPolicyLocalSkipsRegexKeepsVault(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	e := newEnv(t, nil, credentials.Plugin, redact.Plugin)
+	e.mock.SetKind("local")
 	creds := kernel.Use[*credentials.Service](e.h.Root(), credentials.ServiceKey)
 	const (
 		vaultSecret = "bg-delegate-real-vault-secret-888"
@@ -634,5 +635,98 @@ func TestBackgroundDelegateLayeredPolicyLocalSkipsRegexKeepsVault(t *testing.T) 
 	}
 	if !strings.Contains(q[0].Text, exampleTok) {
 		t.Fatalf("expected non-vault example token preserved on local model: %s", q[0].Text)
+	}
+}
+
+func TestBackgroundDelegateRechecksLocalModelOnCompletion(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newEnv(t, nil, credentials.Plugin, redact.Plugin)
+	e.mock.SetKind("local")
+
+	lead, _ := e.agents.Create(agent.Spec{Name: "LeadSwitch"})
+	ss, _ := lead.Session()
+	lead.Pause()
+
+	const exampleTok = "sk-proj-switchedtocloud1234567890"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		close(started)
+		<-release
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "token="+exampleTok)}, nil
+	}
+	b, _ := json.Marshal(map[string]any{"task": "bg task", "background": true})
+	localCtx := agentloop.WithLocalModel(t.Context(), true)
+	res := e.tools.Run(localCtx, e.h.Root(), tools.Call{
+		ID: "delegate-bg-switch", Name: "delegate", Session: ss, Agent: lead.ID(), Workspace: lead.Workspace(), Args: b,
+	}).Result
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	<-started
+	// Switch adapter from local to cloud while background delegation is running.
+	e.mock.SetKind("api")
+	close(release)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(lead.Queue()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	q := lead.Queue()
+	if len(q) != 1 {
+		t.Fatalf("expected 1 queued result, got %d", len(q))
+	}
+	if strings.Contains(q[0].Text, exampleTok) {
+		t.Fatalf("switching parent to cloud mid-delegation must trigger broad redaction: %s", q[0].Text)
+	}
+}
+
+func TestNonPrimaryHostAgentCanDelegateAndFork(t *testing.T) {
+	e := newEnv(t, nil)
+	lead, err := e.agents.Create(agent.Spec{Name: "HostWorker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lead.Update(func(sp *agent.Spec) { sp.Mode = agent.ModeHost }); err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := lead.Session()
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "child-ok")}, nil
+	}
+	for _, provider := range []string{"", "fork"} {
+		args, _ := json.Marshal(map[string]any{"task": "check repo", "provider": provider})
+		res := e.tools.Run(t.Context(), e.h.Root(), tools.Call{
+			ID: "del-" + provider, Name: "delegate", Session: ss, Agent: lead.ID(), Mode: agent.ModeHost, Args: args,
+		}).Result
+		if res.IsError || !strings.Contains(res.Content, "child-ok") {
+			t.Fatalf("host agent delegate (provider=%q) failed: %+v", provider, res)
+		}
+	}
+}
+
+func TestSubagentDiagnosticIsRedactedBeforePersisting(t *testing.T) {
+	e := newEnv(t, nil)
+	lead, err := e.agents.Create(agent.Spec{Name: "LeadDiag"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := lead.Session()
+	const leakedBearer = "sk-proj-upstreamerrorsecret1234567890"
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{}, &llm.Error{
+			Kind:     llm.ErrBadRequest,
+			Provider: "mock",
+			Message:  "upstream failed with Bearer " + leakedBearer,
+		}
+	}
+	args, _ := json.Marshal(map[string]any{"task": "fail with secret"})
+	_ = e.tools.Run(t.Context(), e.h.Root(), tools.Call{
+		ID: "del-diag", Name: "delegate", Session: ss, Agent: lead.ID(), Args: args,
+	})
+	for _, ev := range ss.Events() {
+		if strings.Contains(string(ev.Data), leakedBearer) {
+			t.Fatalf("secret in subagent diagnostic leaked into parent session event %s: %s", ev.Type, string(ev.Data))
+		}
 	}
 }

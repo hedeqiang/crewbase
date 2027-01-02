@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -98,5 +99,32 @@ func TestGoDiagnosticsAndPostEditHook(t *testing.T) {
 	})
 	if exeDiag.Result.IsError || !strings.Contains(exeDiag.Result.Content, "undefinedSymbol") {
 		t.Fatalf("expected diagnostics tool to report error, got %+v", exeDiag.Result)
+	}
+}
+
+func TestDiagnosticsTimeoutReportsErrorAndWindowsDriveRegex(t *testing.T) {
+	// Cancelled/timed-out context must produce an explicit Error (never "No diagnostics reported").
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "go.mod"), []byte("module example.com/t\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	rep := Check(ctx, ws, "main.go", false)
+	if rep.Error == "" {
+		t.Fatalf("expected explicit Error on expired deadline, got %+v", rep)
+	}
+	summary := FormatSummary(rep)
+	if strings.Contains(summary, "No diagnostics reported") || !strings.Contains(summary, "Diagnostics error") {
+		t.Fatalf("unexpected timeout summary: %q", summary)
+	}
+
+	// Windows drive-letter diagnostic paths parse cleanly.
+	items := parseGoOutput(`C:\repo\pkg\main.go:12:5: undefined: foo`, `C:\repo`, `C:\repo`)
+	if len(items) != 1 || items[0].Line != 12 || items[0].Col != 5 || items[0].Message != "undefined: foo" {
+		t.Fatalf("failed to parse Windows drive-letter diagnostic: %+v", items)
 	}
 }

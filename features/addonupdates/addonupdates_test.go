@@ -451,3 +451,51 @@ func TestPluginHTTPRoutes(t *testing.T) {
 		t.Fatalf("expected item removed after update: %v", stateMap)
 	}
 }
+
+type panickingPlugins struct {
+	fakePlugins
+}
+
+func (p *panickingPlugins) Update(context.Context, string) (plugins.Installed, error) {
+	panic("boom")
+}
+
+func TestCancelledCheckPreservesStateAndUpdateUnlocksOnPanic(t *testing.T) {
+	fp := &fakePlugins{
+		updates: []plugins.PluginUpdate{{Name: "p1", Current: "1.0.0", Latest: "2.0.0"}},
+	}
+	svc, _ := newTestService(t, fp, nil, nil)
+	st := svc.Check(context.Background())
+	if len(st.Items) != 1 {
+		t.Fatalf("expected 1 item, got %+v", st)
+	}
+
+	// Cancelled Check must NOT overwrite valid cached state with an empty list.
+	fp.mu.Lock()
+	fp.updates = nil
+	fp.mu.Unlock()
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got := svc.Check(cctx)
+	if len(got.Items) != 1 || got.Items[0].ID != "p1" {
+		t.Fatalf("cancelled Check overwrote existing state: %+v", got)
+	}
+
+	// Panic inside Update must still unlock s.busy so subsequent calls do not deadlock.
+	pp := &panickingPlugins{}
+	svc2, _ := newTestService(t, pp, nil, nil)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = svc2.Update(context.Background(), UpdateRequest{Kind: KindPlugin, ID: "x"})
+	}()
+	done := make(chan struct{})
+	go func() {
+		_ = svc2.Check(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("s.busy deadlocked after Update panic")
+	}
+}

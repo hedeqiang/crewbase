@@ -122,7 +122,8 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if g.cfg.BriefOnly {
 		_, _, command := briefCommand(in.Text)
 		groupPrimary = !command && g.primaryGroup(in.Chat, in.User.ID)
-		if g.provider != "feishu" || (!command && !groupPrimary) || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) || (groupPrimary && strings.HasPrefix(strings.TrimSpace(in.Text), "/")) {
+		addressedBrief := in.Direct || (in.Thread != "" && g.lookupBinding(in, in.Thread) != nil)
+		if g.provider != "feishu" || (!command && !groupPrimary) || !addressedBrief || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) || (groupPrimary && strings.HasPrefix(strings.TrimSpace(in.Text), "/")) {
 			return
 		}
 	}
@@ -411,8 +412,34 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
 	g.forgetChatInput(e.Input.ID)
 	_, msgID, _ := strings.Cut(rest, ":")
+	finishCardAsync := func(chat, body string) {
+		if sc == nil {
+			return
+		}
+		sc.mu.Lock()
+		b := sc.binding
+		thread := sc.thread
+		agentName := sc.agentName
+		if chat == "" && b != nil {
+			chat = b.chat
+		}
+		private := b != nil && b.private
+		sc.mu.Unlock()
+		g.c.Go(func(ctx context.Context) {
+			fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			_ = g.finishCard(fctx, sc, Message{
+				Chat:    chat,
+				Thread:  thread,
+				Private: private,
+				Agent:   agentName,
+				Body:    body,
+			})
+		})
+	}
 	b := g.authorizedBinding(e.Input)
 	if b == nil || b.agent != e.Agent || b.session != e.Session {
+		finishCardAsync("", "本次会话已中断。")
 		return
 	}
 	text := strings.TrimSpace(e.Text)
@@ -426,6 +453,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 		text = "已停止。"
 	}
 	if e.Status == "interrupted" {
+		finishCardAsync(b.chat, "任务已中断。")
 		return
 	}
 	if b.listen != "" {

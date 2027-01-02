@@ -334,3 +334,57 @@ func TestStopHookRespectsPluginShutdown(t *testing.T) {
 		t.Fatalf("shutdown-interrupted stop hook unexpectedly recorded LastRun: %+v", got.LastRun)
 	}
 }
+
+func TestHookTimeoutReportsDeadlineExceededAndSaveRollback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell test uses sh syntax")
+	}
+	_, svc, _, dir := setupHost(t)
+	hk, err := svc.Save("", HookInput{
+		Name:       strPtr("Timeout hook"),
+		Event:      strPtr(EventPostToolUse),
+		Command:    strPtr("sleep 10"),
+		TimeoutSec: intPtr(1),
+		Enabled:    boolPtr(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := svc.execHook(context.Background(), hk, hookPayload{Event: EventPostToolUse}, dir, 150*time.Millisecond)
+	if !strings.Contains(res.Error, "timed out") || res.ExitCode != -1 {
+		t.Fatalf("expected timeout error (not raw ExitError), got %+v", res)
+	}
+
+	// Simulate write failure (point path at a directory) and confirm in-memory rollback.
+	badDir := filepath.Join(t.TempDir(), "not-a-file")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	origPath := svc.path
+	svc.path = badDir
+	svc.mu.Unlock()
+	t.Cleanup(func() {
+		svc.mu.Lock()
+		svc.path = origPath
+		svc.mu.Unlock()
+	})
+
+	beforeCount := len(svc.List())
+	if _, err := svc.Save("", HookInput{
+		Name:    strPtr("Should rollback"),
+		Event:   strPtr(EventPostToolUse),
+		Command: strPtr("true"),
+	}); err == nil {
+		t.Fatal("expected save failure on directory path")
+	}
+	if len(svc.List()) != beforeCount {
+		t.Fatalf("Save did not roll back in-memory hooks on disk failure: %d vs %d", len(svc.List()), beforeCount)
+	}
+	if err := svc.Delete(hk.ID); err == nil {
+		t.Fatal("expected delete failure on directory path")
+	}
+	if _, ok := svc.Get(hk.ID); !ok {
+		t.Fatal("Delete did not roll back in-memory hook on disk failure")
+	}
+}

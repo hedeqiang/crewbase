@@ -96,11 +96,12 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 	if mode == "" {
 		mode = agent.ModeSandbox
 	}
-	// The registry forbids creating a host-mode agent. Only a trusted
-	// primary delegation may inherit the parent's live grant after creation.
+	// The registry forbids creating a host-mode agent. Always create in
+	// sandbox mode; only a trusted primary delegation may inherit the
+	// parent's live host grant after creation.
 	inheritHost := mode == agent.ModeHost && parent != nil && parent.Spec().Primary && !fork && req.InternalDelegation
 	spec.Mode = mode
-	if inheritHost {
+	if spec.Mode == agent.ModeHost {
 		spec.Mode = agent.ModeSandbox
 	}
 	if fork {
@@ -247,6 +248,13 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 			})
 			switch {
 			case ok && al.Dir != "":
+				if al.Release != nil {
+					defer func() {
+						if note := al.Release(context.WithoutCancel(ctx)); note != "" {
+							released = note
+						}
+					}()
+				}
 				worktree, branch = al.Worktree, al.Branch
 				if al.ReadOnly {
 					mode = agent.ModeReadOnly // an untrusted worktree: read only
@@ -261,13 +269,6 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 				}
 				if al.Note != "" {
 					req.Task = al.Note + "\n\n" + req.Task
-				}
-				if al.Release != nil {
-					defer func() {
-						if note := al.Release(context.WithoutCancel(ctx)); note != "" {
-							released = note
-						}
-					}()
 				}
 			case req.Worktree != "":
 				return subagent.Result{}, fmt.Errorf("worktree %s is not available", req.Worktree)
@@ -354,6 +355,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		req.Task += "\n\n" + req.RevisionContextText
 	}
 	res := r.run(ctx, child, css, req, mode)
+	res.Diagnostic = redact.Diagnostic(res.Diagnostic)
 	if req.Coordinated {
 		res.Workspace = child.Workspace()
 	}
@@ -782,7 +784,8 @@ func (b *background) start(callCtx context.Context, call tools.Call, a DelegateA
 		if !ok {
 			return
 		}
-		scrubCtx := redact.WithService(b.c, agentloop.WithLocalModel(host, localModel))
+		isLocal := localModel && b.isStillPureLocal(parent, session)
+		scrubCtx := redact.WithService(b.c, agentloop.WithLocalModel(host, isLocal))
 		r := formatResult(scrubCtx, call, res, err, 12000)
 		status := "completed"
 		if r.IsError {
@@ -793,6 +796,32 @@ func (b *background) start(callCtx context.Context, call tools.Call, a DelegateA
 	})
 	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+
 		"Carry on with other independent work, or tell the user what is under way and end your turn.", id, who))
+}
+
+func (b *background) isStillPureLocal(parent *agent.Agent, sessionID string) bool {
+	if parent == nil {
+		return false
+	}
+	if sessionID != "" && b.agents != nil && b.agents.Sessions() != nil {
+		if m, err := b.agents.Sessions().Meta(sessionID); err == nil && m.Kind == "channel" {
+			return false
+		}
+	}
+	llms, ok := kernel.Lookup[*llm.Registry](b.c, llm.ServiceKey)
+	if !ok || llms == nil {
+		return false
+	}
+	models := parent.Spec().Models
+	if len(models) == 0 {
+		return false
+	}
+	for _, m := range models {
+		ad, ok := llms.Get(m.Provider)
+		if !ok || ad.Kind() != "local" {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *background) cancelFor(agentID string) {

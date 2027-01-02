@@ -57,9 +57,10 @@ func (ch channel) SendReport(ctx context.Context, n notify.Notification, report 
 	defer cancel()
 	stop := context.AfterFunc(g.c.Context(), cancel)
 	defer stop()
-	// Use native messages like conversation replies. Include the title in
-	// the split budget instead of clipping the body to an interactive card.
-	parts := SplitReply(strings.TrimSpace(n.Title+"\n"+report.Body), MaxRelay)
+	// Use native messages like conversation replies. Scrub known secrets
+	// before splitting so secrets straddling a page boundary cannot leak.
+	body := g.scrubOutboundKnown(strings.TrimSpace(n.Title + "\n" + report.Body))
+	parts := SplitReply(body, MaxRelay)
 	result := notify.Receipt{Status: "sent", Total: len(parts)}
 	denied := errors.New("im: report no longer authorized")
 	muted := errors.New("im: notifications muted")
