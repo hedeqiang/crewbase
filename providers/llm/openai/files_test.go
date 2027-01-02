@@ -163,3 +163,52 @@ func TestDeepSeekFileUpload(t *testing.T) {
 		t.Fatalf("fallback content %v", content)
 	}
 }
+
+func TestDeepSeekUploadDoesNotBlockOtherWorkspace(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var uploads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/files" {
+			n := uploads.Add(1)
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+			}
+			fmt.Fprintf(w, `{"id":"file-%d","object":"file","bytes":4,"filename":"a.pdf","purpose":"text_recognition"}`, n)
+			return
+		}
+		streamOK(w)
+	}))
+	defer srv.Close()
+
+	a, err := New(nil, ProviderConfig{ID: "deepseek", BaseURL: srv.URL, APIKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfA := llm.Attachment{Path: "uploads/a.pdf", Name: "a.pdf", Mime: "application/pdf", SHA256: "shaA", Data: []byte("%PDF-A"), Text: "[a]"}
+	pdfB := llm.Attachment{Path: "uploads/b.pdf", Name: "b.pdf", Mime: "application/pdf", SHA256: "shaB", Data: []byte("%PDF-B"), Text: "[b]"}
+
+	doneA := make(chan error, 1)
+	go func() {
+		_, err := a.Stream(context.Background(), llm.Request{Model: "deepseek-flash", Workspace: t.TempDir(), Messages: attachMsg(pdfA)}, func(llm.Chunk) error { return nil })
+		doneA <- err
+	}()
+	<-firstStarted
+
+	doneB := make(chan error, 1)
+	go func() {
+		_, err := a.Stream(context.Background(), llm.Request{Model: "deepseek-flash", Workspace: t.TempDir(), Messages: attachMsg(pdfB)}, func(llm.Chunk) error { return nil })
+		doneB <- err
+	}()
+
+	// Workspace B must complete while workspace A's HTTP upload is still blocked.
+	if err := <-doneB; err != nil {
+		close(releaseFirst)
+		t.Fatalf("workspace B blocked or failed: %v", err)
+	}
+	close(releaseFirst)
+	if err := <-doneA; err != nil {
+		t.Fatalf("workspace A failed: %v", err)
+	}
+}

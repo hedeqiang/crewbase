@@ -187,3 +187,38 @@ func TestGeminiVideoURIOtherHostRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGeminiVideoURICustomAPIVersions(t *testing.T) {
+	for _, ver := range []string{"v1", "v1alpha"} {
+		t.Run(ver, func(t *testing.T) {
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/" + ver + "/interactions":
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"status":"completed","steps":[{"type":"model_output","content":[{"type":"video","mime_type":"video/mp4","uri":"%s/%s/files/vid123:download"}]}]}`, srvURL, ver)
+				case "/" + ver + "/files/vid123":
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"name":"files/vid123","state":"ACTIVE"}`)
+				case "/" + ver + "/files/vid123:download":
+					w.Write([]byte("video-bytes-" + ver))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			srvURL = srv.URL
+			a := New(nil, ProviderConfig{ID: "gemini", BaseURL: srv.URL, APIKey: "k", APIVersion: ver})
+			a.pollEvery = time.Millisecond
+			v, err := a.GenerateVideo(context.Background(), llm.VideoRequest{Model: "gemini-omni-1.2-flash", Prompt: "x", Resolution: "1080p"}, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", ver, err)
+			}
+			b, _ := io.ReadAll(v.Body)
+			v.Body.Close()
+			if string(b) != "video-bytes-"+ver {
+				t.Fatalf("%s: got %q", ver, b)
+			}
+		})
+	}
+}

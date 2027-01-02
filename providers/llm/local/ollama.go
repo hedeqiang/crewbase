@@ -299,7 +299,8 @@ type chatLine struct {
 }
 
 func (o *Ollama) body(req llm.Request) map[string]any {
-	b := map[string]any{"model": req.Model, "messages": mapOllama(req.System, req.Messages), "stream": true}
+	msgs := llm.ApplyReminders(req.Messages, req.Reminders)
+	b := map[string]any{"model": req.Model, "messages": mapOllama(req.System, msgs), "stream": true}
 	opts := map[string]any{}
 	if req.MaxTokens > 0 {
 		opts["num_predict"] = req.MaxTokens

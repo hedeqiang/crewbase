@@ -931,3 +931,58 @@ func TestBackgroundAdaptiveHitsSharedPrefixForStatelessPrefixKeeper(t *testing.T
 		t.Fatalf("expected shared_prefix strategy for stateless PrefixKeeper, got %q", start.Strategy)
 	}
 }
+
+func TestCutsIgnoresInterruptedToolCallWithoutResult(t *testing.T) {
+	t.Parallel()
+	encode := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	const agentID = "a1"
+	// Step emits c1 and c2; c1 has a result, c2 was interrupted/crashed without TypeToolResult.
+	events := []session.Event{
+		{Seq: 1, Type: session.TypeUserMessage, Data: encode(session.UserMessage{Text: "turn 1"})},
+		{Seq: 2, Type: session.TypeAssistantMessage, Agent: agentID, Data: encode(session.AssistantMessage{
+			Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "read_file", Args: json.RawMessage(`{}`)}},
+				{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c2", Name: "read_file", Args: json.RawMessage(`{}`)}},
+			}},
+		})},
+		{Seq: 3, Type: session.TypeToolResult, Agent: agentID, Data: encode(session.ToolResultData{
+			ToolResult: llm.ToolResult{CallID: "c1", Name: "read_file", Content: "ok"},
+		})},
+		// No TypeToolResult for c2 (and even without TypeTurnEnd, simulating a crash).
+		{Seq: 4, Type: session.TypeUserMessage, Data: encode(session.UserMessage{Text: "turn 2"})},
+		{Seq: 5, Type: session.TypeAssistantMessage, Agent: agentID, Data: encode(session.AssistantMessage{
+			Message: llm.TextMessage(llm.RoleAssistant, "answer 2"),
+		})},
+		{Seq: 6, Type: session.TypeUserMessage, Data: encode(session.UserMessage{Text: "turn 3"})},
+	}
+
+	cuts := compaction.Cuts(events, agentID, 0)
+	if len(cuts) == 0 {
+		t.Fatal("expected valid cuts after interrupted tool call without result, got none")
+	}
+	// Must NOT split c1 (seq 2) from its result (seq 3).
+	for _, c := range cuts {
+		if c.Upto == 2 {
+			t.Fatalf("cut %+v split call c1 from its result at seq 3", c)
+		}
+	}
+	// Must allow cutting before turn 2 (seq 3) and turn 3 (seq 5).
+	var sawBeforeTurn2, sawBeforeTurn3 bool
+	for _, c := range cuts {
+		if c.Upto == 3 && c.Turn {
+			sawBeforeTurn2 = true
+		}
+		if c.Upto == 5 && c.Turn {
+			sawBeforeTurn3 = true
+		}
+	}
+	if !sawBeforeTurn2 || !sawBeforeTurn3 {
+		t.Fatalf("missing expected turn cuts after interrupted batch: %+v", cuts)
+	}
+}

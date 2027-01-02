@@ -617,9 +617,10 @@ func (a *Adapter) supportsPromptCacheKey(model string) bool {
 }
 
 func (a *Adapter) paramsWith(req llm.Request, files map[string]string) (sdk.ChatCompletionNewParams, map[string]any) {
+	msgs := llm.ApplyReminders(req.Messages, req.Reminders)
 	p := sdk.ChatCompletionNewParams{
 		Model:    shared.ChatModel(req.Model),
-		Messages: a.mapMessages(req.System, req.Messages, files),
+		Messages: a.mapMessages(req.System, msgs, files),
 	}
 	extra := map[string]any{}
 	if a.streamUsage {
@@ -728,10 +729,11 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 	}
 	p, extra := a.paramsWith(req, a.uploadDocuments(ctx, req, key))
 	svc := sdk.NewChatCompletionService(opts...)
+	var extraOpts []option.RequestOption
 	for k, v := range extra {
-		opts = append(opts, option.WithJSONSet(k, v))
+		extraOpts = append(extraOpts, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(common.Streaming(ctx), p, opts...)
+	stream := svc.NewStreaming(common.Streaming(ctx), p, extraOpts...)
 	defer stream.Close()
 
 	var acc sdk.ChatCompletionAccumulator

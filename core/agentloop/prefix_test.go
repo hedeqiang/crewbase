@@ -62,14 +62,14 @@ func TestPrefixKeeperGetsStoreAndParts(t *testing.T) {
 		t.Fatalf("not kept with the session: %v", err)
 	}
 
-	// the default mock: nothing extra
+	// the default mock: gets SystemParts for prompt-cache splitting, but no Store
 	b, _ := e.agents.Create(agent.Spec{Name: "Plain", Models: []llm.ModelRef{{Provider: "codex", Model: "default"}}})
 	send(t, b, "hello")
 	agentloop.WaitIdle(b, 5*time.Second)
 	cm, _ := e.llms.Get("codex")
 	rs := cm.(*mock.Adapter).Requests()
-	if r := rs[len(rs)-1]; r.Store != nil || r.SystemParts != nil {
-		t.Fatal("a provider that does not keep the prefix got the store")
+	if r := rs[len(rs)-1]; r.Store != nil || len(r.SystemParts) == 0 {
+		t.Fatalf("plain provider: store=%v parts=%d", r.Store, len(r.SystemParts))
 	}
 }
 
@@ -142,12 +142,12 @@ func TestRequestRemindersInjectedWithoutPollutingSystemOrLog(t *testing.T) {
 	if strings.Contains(req.System, "Taskboard") || strings.Contains(req.System, "system-reminder") {
 		t.Fatalf("reminder polluted req.System: %s", req.System)
 	}
-	if len(req.Reminders) != 0 {
-		t.Fatalf("Reminders should be materialized and cleared before adapter send: %v", req.Reminders)
+	if got := llm.FormatReminders(req.Reminders); !strings.Contains(got, "<system-reminder>\nTaskboard: 1 open task\n</system-reminder>") {
+		t.Fatalf("req.Reminders missing reminder for adapter: %+v", req.Reminders)
 	}
 	lastMsg := req.Messages[len(req.Messages)-1]
-	if !strings.Contains(lastMsg.Text(), "<system-reminder>\nTaskboard: 1 open task\n</system-reminder>") {
-		t.Fatalf("tail message missing reminder: %+v", lastMsg)
+	if strings.Contains(lastMsg.Text(), "system-reminder") || strings.Contains(lastMsg.Text(), "Taskboard") {
+		t.Fatalf("req.Messages should remain pure before adapter serialization: %+v", lastMsg)
 	}
 	// Persisted session log must NOT contain the transient reminder.
 	for _, ev := range ss.Events() {

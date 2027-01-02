@@ -116,8 +116,14 @@ func (a *Adapter) responsesBodyPlan(req llm.Request) (map[string]any, *prefixPla
 			namespaces = nil
 		}
 	}
+	rem := llm.FormatReminders(req.Reminders)
+	useTurnInstructions := rem != "" && turnInstructions(req.Model)
+	inReq := req
+	if rem != "" && !useTurnInstructions {
+		inReq.Messages = llm.ApplyReminders(req.Messages, req.Reminders)
+	}
 	body := map[string]any{
-		"input": a.responsesInput(req, namespaces, plan),
+		"input": a.responsesInput(inReq, namespaces, plan),
 		"store": false,
 	}
 	if len(tl) > 0 {
@@ -145,6 +151,13 @@ func (a *Adapter) responsesBodyPlan(req llm.Request) (map[string]any, *prefixPla
 	}
 	if plan != nil {
 		plan.apply(body, body["input"].([]any))
+	}
+	if useTurnInstructions {
+		if cur, _ := body["instructions"].(string); cur != "" {
+			body["instructions"] = cur + "\n\n" + rem
+		} else {
+			body["instructions"] = rem
+		}
 	}
 	a.setCacheDiag(req, body)
 	return body, plan

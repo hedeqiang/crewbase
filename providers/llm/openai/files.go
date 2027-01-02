@@ -216,26 +216,44 @@ func (a *Adapter) uploadDocuments(ctx context.Context, req llm.Request, key stri
 		return nil
 	}
 	remoteMu.Lock()
-	defer remoteMu.Unlock()
 	known := a.loadRemote(req.Workspace)
+	remoteMu.Unlock()
+
 	out := map[string]string{}
-	changed := false
 	soon := time.Now().Add(time.Hour)
+	var missing []*llm.Attachment
+	seenMissing := map[string]bool{}
 	for _, at := range todo {
 		if r, ok := known[at.SHA256]; ok && r.Expires.After(soon) {
 			out[at.SHA256] = r.ID
 			continue
 		}
+		if !seenMissing[at.SHA256] {
+			seenMissing[at.SHA256] = true
+			missing = append(missing, at)
+		}
+	}
+	if len(missing) == 0 {
+		return out
+	}
+
+	uploaded := map[string]remoteFile{}
+	for _, at := range missing {
 		id, err := a.uploadFile(ctx, key, at)
 		if err != nil {
 			continue
 		}
-		known[at.SHA256] = remoteFile{ID: id, Expires: time.Now().Add(remoteTTL)}
+		uploaded[at.SHA256] = remoteFile{ID: id, Expires: time.Now().Add(remoteTTL)}
 		out[at.SHA256] = id
-		changed = true
 	}
-	if changed {
-		a.saveRemote(req.Workspace, known)
+	if len(uploaded) > 0 {
+		remoteMu.Lock()
+		merged := a.loadRemote(req.Workspace)
+		for k, v := range uploaded {
+			merged[k] = v
+		}
+		a.saveRemote(req.Workspace, merged)
+		remoteMu.Unlock()
 	}
 	return out
 }

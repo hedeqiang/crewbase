@@ -303,3 +303,53 @@ func TestSystemPartsMultiBlockBreakpoints(t *testing.T) {
 		t.Fatalf("expected only stable prefix block marked under budget=1: %+v", blocks)
 	}
 }
+
+func TestPlaceMessageBreakpointSkipsSystemReminders(t *testing.T) {
+	a := New(nil, ProviderConfig{})
+
+	// 1. req.Reminders: breakpoint lands on tool_result, followed by uncached <system-reminder>.
+	req := llm.Request{
+		Model:  "claude-sonnet-5-6",
+		System: "sys",
+		Messages: []llm.Message{
+			llm.TextMessage(llm.RoleUser, "run tool"),
+			{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "t1", Name: "bash", Args: json.RawMessage(`{}`)}}}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{Type: "tool_result", ToolResult: &llm.ToolResult{CallID: "t1", Content: "done"}}}},
+		},
+		Reminders: []string{"Goal round 1/5"},
+	}
+	m := bodyOf(t, a, req)
+	msgs := m["messages"].([]any)
+	last := msgs[len(msgs)-1].(map[string]any)["content"].([]any)
+	if len(last) != 2 {
+		t.Fatalf("expected [tool_result, reminder], got %v", last)
+	}
+	tr, rem := last[0].(map[string]any), last[1].(map[string]any)
+	if tr["type"] != "tool_result" || tr["cache_control"] == nil {
+		t.Fatalf("expected cache_control on persistent tool_result: %v", tr)
+	}
+	if rem["type"] != "text" || rem["cache_control"] != nil || !strings.Contains(rem["text"].(string), "Goal round 1/5") {
+		t.Fatalf("expected uncached <system-reminder> tail block: %v", rem)
+	}
+
+	// 2. Pre-applied reminder-only trailing user message falls back to previous persistent message.
+	preApplied := llm.Request{
+		Model:  "claude-sonnet-5-6",
+		System: "sys",
+		Messages: []llm.Message{
+			llm.TextMessage(llm.RoleUser, "hi"),
+			llm.TextMessage(llm.RoleAssistant, "hello"),
+			llm.TextMessage(llm.RoleUser, "<system-reminder>\ntransient\n</system-reminder>"),
+		},
+	}
+	m2 := bodyOf(t, a, preApplied)
+	msgs2 := m2["messages"].([]any)
+	remMsg := msgs2[2].(map[string]any)["content"].([]any)
+	if remMsg[0].(map[string]any)["cache_control"] != nil {
+		t.Fatalf("reminder-only trailing message must not carry cache_control: %v", remMsg)
+	}
+	asstMsg := msgs2[1].(map[string]any)["content"].([]any)
+	if asstMsg[0].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("expected fallback cache_control on previous persistent assistant message: %v", asstMsg)
+	}
+}

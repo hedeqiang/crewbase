@@ -639,12 +639,12 @@ func visible(e session.Event, agentID string) bool {
 // EventTokens estimates the model-context cost of one event for agentID,
 // consistent with llm.EstimateRequest over DeriveMessages.
 func EventTokens(e session.Event, agentID string) int {
-	return eventTokens(e, agentID, nil, nil)
+	return eventTokens(e, agentID, nil, nil, nil)
 }
 
 // During cut selection, account for the visible result and update the
 // set of open tool calls from the same decoded event.
-func eventTokens(e session.Event, agentID string, open map[string]bool, pruned map[string]string) int {
+func eventTokens(e session.Event, agentID string, open map[string]bool, hasResult map[string]bool, pruned map[string]string) int {
 	switch e.Type {
 	case session.TypeUserMessage:
 		var m session.UserMessage
@@ -669,7 +669,9 @@ func eventTokens(e session.Event, agentID string, open map[string]bool, pruned m
 		n := 0
 		for _, p := range m.Message.Parts {
 			if open != nil && p.Type == "tool_call" && p.ToolCall != nil {
-				open[p.ToolCall.ID] = true
+				if hasResult == nil || hasResult[p.ToolCall.ID] {
+					open[p.ToolCall.ID] = true
+				}
 			}
 			if p.Type == "thinking" && len(p.Meta) == 0 {
 				continue // plain thinking is not sent back (DeriveMessages)
@@ -707,13 +709,21 @@ type Cut struct {
 // agent's assistant messages (step boundary), and where at least one
 // visible event remains after it.
 func Cuts(events []session.Event, agentID string, afterSeq int64) []Cut {
-	// pruned tool results cost what the model sees
+	// pruned tool results cost what the model sees; also pre-collect calls
+	// that actually received a top-level result so interrupted/crashed tool
+	// batches without a result never block subsequent compaction cuts.
 	pruned := map[string]string{}
+	hasResult := map[string]bool{}
 	for _, e := range events {
 		if e.Type == session.TypeToolPruned && e.Agent == agentID {
 			var p session.PrunedData
 			if e.Decode(&p) == nil {
 				pruned[p.CallID] = p.Content
+			}
+		} else if e.Seq > afterSeq && e.Type == session.TypeToolResult && e.Agent == agentID {
+			var r session.ToolResultData
+			if e.Decode(&r) == nil && r.ParentID == "" {
+				hasResult[r.CallID] = true
 			}
 		}
 	}
@@ -722,7 +732,14 @@ func Cuts(events []session.Event, agentID string, afterSeq int64) []Cut {
 	total := 0
 	seen := false
 	for _, e := range events {
-		if e.Seq <= afterSeq || !visible(e, agentID) {
+		if e.Seq <= afterSeq {
+			continue
+		}
+		if e.Type == session.TypeTurnEnd && (e.Agent == "" || e.Agent == agentID) {
+			clear(open)
+			continue
+		}
+		if !visible(e, agentID) {
 			continue
 		}
 		if seen && len(open) == 0 {
@@ -732,7 +749,7 @@ func Cuts(events []session.Event, agentID string, afterSeq int64) []Cut {
 				out = append(out, Cut{Upto: e.Seq - 1, Kept: total, Turn: turn})
 			}
 		}
-		total += eventTokens(e, agentID, open, pruned)
+		total += eventTokens(e, agentID, open, hasResult, pruned)
 		seen = true
 	}
 	for i := range out {

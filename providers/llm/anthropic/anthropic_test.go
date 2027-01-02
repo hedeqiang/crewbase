@@ -492,3 +492,66 @@ func TestClaude56SchemaFailureIsNotAToolCall(t *testing.T) {
 		t.Fatalf("schema failure: %+v %v", res, err)
 	}
 }
+
+func TestStopReasonRefusalAndContextWindowExceeded(t *testing.T) {
+	t.Run("refusal", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sse(w,
+				[2]string{"message_start", `{"type":"message_start","message":{"id":"m1","usage":{}}}`},
+				[2]string{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+				[2]string{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cannot comply"}}`},
+				[2]string{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+				[2]string{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":3}}`},
+				[2]string{"message_stop", `{"type":"message_stop"}`})
+		}))
+		defer srv.Close()
+		res, err := newAdapter(srv.URL).Stream(t.Context(), llm.Request{Model: "claude-sonnet-5-6", Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "go")}}, func(llm.Chunk) error { return nil })
+		if err != nil || res.StopReason != llm.StopRefusal {
+			t.Fatalf("want StopRefusal, got res=%+v err=%v", res, err)
+		}
+	})
+	t.Run("model_context_window_exceeded", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sse(w,
+				[2]string{"message_start", `{"type":"message_start","message":{"id":"m1","usage":{}}}`},
+				[2]string{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"},"usage":{"output_tokens":1}}`},
+				[2]string{"message_stop", `{"type":"message_stop"}`})
+		}))
+		defer srv.Close()
+		_, err := newAdapter(srv.URL).Stream(t.Context(), llm.Request{Model: "claude-sonnet-5-6", Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "go")}}, func(llm.Chunk) error { return nil })
+		if llm.KindOf(err) != llm.ErrContextOverflow {
+			t.Fatalf("want ErrContextOverflow, got %v", err)
+		}
+	})
+}
+
+func TestClaude56ThinkingDisabledSkipsHistoryOptions(t *testing.T) {
+	off := false
+	a := New(nil, ProviderConfig{Thinking: &off})
+	p := a.params(llm.Request{
+		Model: "claude-sonnet-5-6",
+		Messages: []llm.Message{
+			llm.TextMessage(llm.RoleUser, "hi"),
+			{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Type: "thinking", Text: "thought", Meta: map[string]string{MetaSignature: "sig1"}},
+				{Type: "text", Text: "hello"},
+			}},
+			llm.TextMessage(llm.RoleUser, "next"),
+		},
+	})
+	if opts := historyOptions(p); len(opts) != 0 {
+		t.Fatalf("expected nil historyOptions when thinking is disabled, got %d options", len(opts))
+	}
+}
+
+func TestAcceptsFileDoesNotMakeNetworkCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected network call during AcceptsFile: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	a := newAdapter(srv.URL)
+	if !a.AcceptsFile("claude-sonnet-5-6", "image/png") || !a.AcceptsFile("claude-sonnet-5-6", "application/pdf") {
+		t.Fatal("expected claude model to accept image and pdf via heuristic without network call")
+	}
+}

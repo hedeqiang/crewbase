@@ -475,3 +475,33 @@ func TestPrefixToolSearch(t *testing.T) {
 		t.Fatalf("tools %s", js(t, b2["tools"]))
 	}
 }
+
+func TestPrefixRemindersGPT62UsesTurnInstructions(t *testing.T) {
+	c := newConvo(t, "openai/gpt-6.2-sol", turnGateway(""))
+	c.req.Reminders = []string{"Task board: #1 [ready] inspect"}
+	b1 := c.say("turn 1")
+	inst1, _ := b1["instructions"].(string)
+	if !strings.Contains(inst1, "<system-reminder>\nTask board: #1 [ready] inspect\n</system-reminder>") {
+		t.Fatalf("gpt-6.2 should place Reminders in top-level instructions, got %v", b1["instructions"])
+	}
+	if strings.Contains(js(t, b1["input"]), "<system-reminder>") {
+		t.Fatalf("gpt-6.2 should not pollute input with <system-reminder>: %s", js(t, b1["input"]))
+	}
+
+	c.req.Reminders = []string{"Task board: #1 [done] inspect"}
+	b2 := c.say("turn 2")
+	inst2, _ := b2["instructions"].(string)
+	if !strings.Contains(inst2, "<system-reminder>\nTask board: #1 [done] inspect\n</system-reminder>") {
+		t.Fatalf("turn 2 instructions missing updated reminder: %v", b2["instructions"])
+	}
+	if strings.Contains(js(t, b2["input"]), "<system-reminder>") {
+		t.Fatalf("turn 2 input polluted with <system-reminder>: %s", js(t, b2["input"]))
+	}
+	// Every prior input item stays byte-for-byte identical.
+	pi, ni := b1["input"].([]any), b2["input"].([]any)
+	for i := range pi {
+		if js(t, pi[i]) != js(t, ni[i]) {
+			t.Fatalf("input item %d changed across turns with changing Reminders:\n%s\n%s", i, js(t, pi[i]), js(t, ni[i]))
+		}
+	}
+}

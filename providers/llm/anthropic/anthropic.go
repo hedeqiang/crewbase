@@ -431,17 +431,33 @@ func attachmentBlocks(at *llm.Attachment) []sdk.ContentBlockParamUnion {
 	return []sdk.ContentBlockParamUnion{label}
 }
 
+func (a *Adapter) cachedModels() []llm.ModelInfo {
+	if len(a.static) > 0 {
+		out := make([]llm.ModelInfo, 0, len(a.static))
+		for _, m := range a.static {
+			out = append(out, modelDefaults(m.Info(a.id, nil)))
+		}
+		return out
+	}
+	a.mu.Lock()
+	out := append([]llm.ModelInfo(nil), a.cached...)
+	a.mu.Unlock()
+	return out
+}
+
 // AcceptsFile: images for vision models, PDFs for Claude models (third-
 // party Anthropic-compatible endpoints get the extracted text).
 func (a *Adapter) AcceptsFile(model, mime string) bool {
 	if model == "" {
-		model = DefaultModel
+		model = a.defModel
+		if model == "" {
+			model = DefaultModel
+		}
 	}
 	claude := strings.HasPrefix(model, "claude")
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		ms, _ := a.Models(context.Background())
-		if has, known := llm.ModelCap(ms, model, "vision"); known {
+		if has, known := llm.ModelCap(a.cachedModels(), model, "vision"); known {
 			return has
 		}
 		return claude
@@ -449,6 +465,18 @@ func (a *Adapter) AcceptsFile(model, mime string) bool {
 		return claude
 	}
 	return false
+}
+
+func appendReminderBlock(msgs []sdk.MessageParam, rem string) []sdk.MessageParam {
+	if rem == "" {
+		return msgs
+	}
+	block := sdk.NewTextBlock(rem)
+	if n := len(msgs); n > 0 && msgs[n-1].OfUser != nil {
+		msgs[n-1].OfUser.Content = append(msgs[n-1].OfUser.Content, block)
+		return msgs
+	}
+	return append(msgs, sdk.NewUserMessage(block))
 }
 
 var efforts = map[string]sdk.OutputConfigEffort{
@@ -527,6 +555,11 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 		}
 		placeSystemBreakpoints(p.System, stableIdx, MaxCacheBreakpoints-used)
 	}
+	// Send transient reminders as an uncached trailing block after the
+	// message cache breakpoint so persisted history stays cache-reusable.
+	if rem := llm.FormatReminders(req.Reminders); rem != "" {
+		p.Messages = appendReminderBlock(p.Messages, rem)
+	}
 	if ct := a.computerTool(req, model); ct != nil {
 		p.Tools = append(p.Tools, *ct)
 	}
@@ -551,7 +584,7 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 // and tools. After compaction or a tool change the API can discard just the
 // mismatched blocks, keeping the rest of the history intact.
 func historyOptions(p sdk.MessageNewParams) []option.RequestOption {
-	if !isClaude56(string(p.Model)) {
+	if !isClaude56(string(p.Model)) || p.Thinking.OfAdaptive == nil {
 		return nil
 	}
 	for _, m := range p.Messages {
@@ -628,6 +661,9 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	if acc.StopReason == sdk.StopReasonSchemaEnforcementFailed {
 		return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "schema_enforcement_failed: Claude could not produce valid structured output"}
 	}
+	if acc.StopReason == sdk.StopReasonModelContextWindowExceeded {
+		return llm.Response{}, &llm.Error{Kind: llm.ErrContextOverflow, Provider: a.id, Message: "model context window exceeded"}
+	}
 	msg := llm.Message{Role: llm.RoleAssistant}
 	queries := map[string]string{}
 	for _, b := range acc.Content {
@@ -666,8 +702,10 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	switch acc.StopReason {
 	case sdk.StopReasonToolUse:
 		stop = "tool_use"
-	case sdk.StopReasonMaxTokens, sdk.StopReasonModelContextWindowExceeded:
+	case sdk.StopReasonMaxTokens:
 		stop = "max_tokens"
+	case sdk.StopReasonRefusal:
+		stop = llm.StopRefusal
 	}
 	if len(msg.ToolCalls()) > 0 {
 		stop = "tool_use"
