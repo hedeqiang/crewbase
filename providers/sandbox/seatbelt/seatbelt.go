@@ -333,18 +333,24 @@ func isAllowedTempDir(v string) bool {
 // output directory under the temp roots allowed for sandboxed commands.
 func (s *Seatbelt) spillBasePaths(env []string) []string {
 	seen := map[string]bool{}
+	names := []string{"crewbase-tool-outputs"}
+	if uid := os.Getuid(); uid >= 0 {
+		names = append(names, fmt.Sprintf("crewbase-tool-outputs-%d", uid))
+	}
 	var out []string
 	for _, dir := range tempDirs(sandbox.ModeWorkspaceWrite, env) {
 		r := resolve(dir)
 		if r == "" || r == "/" {
 			continue
 		}
-		p := filepath.Join(r, "crewbase-tool-outputs")
-		if seen[p] {
-			continue
+		for _, name := range names {
+			p := filepath.Join(r, name)
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			out = append(out, p)
 		}
-		seen[p] = true
-		out = append(out, p)
 	}
 	return out
 }

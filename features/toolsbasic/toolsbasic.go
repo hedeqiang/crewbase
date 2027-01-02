@@ -24,7 +24,9 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/capabilities/shell"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -597,7 +599,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/tools-basic",
 	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file, glob_files, grep_search, request_secret, ask_user (consumers of shell + fs).",
 	Inject:      []string{tools.ServiceKey, shell.ServiceKey, fs.ServiceKey},
-	Optional:    []string{credentials.ServiceKey, approval.ServiceKey, agent.ServiceKey},
+	Optional:    []string{credentials.ServiceKey, approval.ServiceKey, agent.ServiceKey, llm.ServiceKey, session.ServiceKey},
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -710,22 +712,14 @@ func (b *basic) guardDaemonSecrets(d *tools.Decision) (string, bool) {
 			protected = append(protected, filepath.Join(base, secret))
 		}
 	}
-	var raw map[string]any
-	if d.Call.Decode(&raw) != nil {
-		return "", false
-	}
-	for _, key := range d.Tool.PathArgs {
-		val, ok := raw[key].(string)
-		if !ok || val == "" {
-			continue
-		}
+	for _, val := range extractPathArgs(d.Call, d.Tool.PathArgs) {
 		resolved, err := ResolvePath(*d.Call, val)
 		if err != nil {
 			continue
 		}
 		real := resolveReal(resolved)
 		for _, p := range protected {
-			if real == p || strings.HasPrefix(real, p+string(filepath.Separator)) {
+			if agent.UnderFold(real, p) {
 				return fmt.Sprintf("path %q is inside Crewbase's encrypted secret storage; use request_secret or crew_* control tools instead of direct file access", val), true
 			}
 		}
@@ -744,34 +738,64 @@ func (b *basic) guardSpillIsolation(d *tools.Decision) (string, bool) {
 	if baseReal == "" || baseReal == "/" {
 		return "", false
 	}
+	legacyBase := resolveReal(filepath.Join(os.TempDir(), spillRootName))
+	if legacyBase == baseReal || legacyBase == "/" {
+		legacyBase = ""
+	}
 	ownDir := ""
 	if sd := SpillDir(*d.Call); sd != "" {
 		ownDir = resolveReal(sd)
 	}
-	var raw map[string]any
-	if d.Call.Decode(&raw) != nil {
-		return "", false
-	}
-	for _, key := range d.Tool.PathArgs {
-		val, ok := raw[key].(string)
-		if !ok || val == "" {
-			continue
-		}
+	for _, val := range extractPathArgs(d.Call, d.Tool.PathArgs) {
 		resolved, err := ResolvePath(*d.Call, val)
 		if err != nil {
 			continue
 		}
 		real := resolveReal(resolved)
-		if real == baseReal || strings.HasPrefix(real, baseReal+string(filepath.Separator)) {
+		inSpillBase := agent.UnderFold(real, baseReal) || (legacyBase != "" && agent.UnderFold(real, legacyBase))
+		if inSpillBase {
 			if d.Category != tools.CategoryRead {
 				return fmt.Sprintf("path %q is inside read-only spilled tool output storage", val), true
 			}
-			if ownDir == "" || (real != ownDir && !strings.HasPrefix(real, ownDir+string(filepath.Separator))) {
+			if ownDir == "" || !agent.UnderFold(real, ownDir) {
 				return fmt.Sprintf("path %q belongs to another session's spilled tool output", val), true
 			}
 		}
 	}
 	return "", false
+}
+
+func extractPathArgs(call *tools.Call, keys []string) []string {
+	var raw map[string]any
+	if call.Decode(&raw) != nil {
+		return nil
+	}
+	var out []string
+	for mk, mv := range raw {
+		matched := false
+		for _, k := range keys {
+			if strings.EqualFold(mk, k) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		switch v := mv.(type) {
+		case string:
+			if v != "" {
+				out = append(out, v)
+			}
+		case []any:
+			for _, item := range v {
+				if s, ok := item.(string); ok && s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func resolveReal(p string) string {

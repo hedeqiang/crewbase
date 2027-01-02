@@ -23,6 +23,7 @@ package bubblewrap
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,13 +177,13 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	var roots []string
 	if p.Mode == sandbox.ModeWorkspaceWrite {
 		roots = append(roots, p.WritableRoots...)
-	}
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" && isAllowedTempDir(v) {
-			roots = append(roots, v)
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" && isAllowedTempDir(v) {
+				roots = append(roots, v)
+			}
 		}
+		roots = append(roots, b.extra...)
 	}
-	roots = append(roots, b.extra...)
 	seen := map[string]bool{}
 	var bound []string
 	for _, r := range roots {
@@ -229,10 +230,61 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	for _, r := range files {
 		args = append(args, "--ro-bind", "/dev/null", r)
 	}
+	// Mask spilled tool output directories in all modes so sandboxed commands
+	// can neither read nor tamper with other sessions' spilled outputs.
+	spillDirs, spillFiles := existingSpillPaths(env)
+	for _, r := range spillDirs {
+		args = append(args, "--tmpfs", r, "--remount-ro", r)
+	}
+	for _, r := range spillFiles {
+		args = append(args, "--ro-bind", "/dev/null", r)
+	}
 	if cwd != "" {
 		args = append(args, "--chdir", cwd)
 	}
 	return args, release
+}
+
+func spillDirNames() []string {
+	names := []string{"crewbase-tool-outputs"}
+	if uid := os.Getuid(); uid >= 0 {
+		names = append(names, fmt.Sprintf("crewbase-tool-outputs-%d", uid))
+	}
+	return names
+}
+
+func existingSpillPaths(env []string) (dirs, files []string) {
+	candidates := []string{os.TempDir(), "/var/tmp"}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
+			candidates = append(candidates, v)
+		}
+	}
+	seen := map[string]bool{}
+	names := spillDirNames()
+	for _, base := range candidates {
+		r := resolve(base)
+		if r == "" || r == "/" || r == "/tmp" || strings.HasPrefix(r, "/tmp/") {
+			continue
+		}
+		for _, name := range names {
+			sp := filepath.Join(r, name)
+			if seen[sp] {
+				continue
+			}
+			seen[sp] = true
+			fi, err := os.Lstat(sp)
+			if err != nil {
+				continue
+			}
+			if fi.IsDir() {
+				dirs = append(dirs, sp)
+			} else {
+				files = append(files, sp)
+			}
+		}
+	}
+	return dirs, files
 }
 
 func (b *Bubblewrap) Confine(ctx context.Context, argv []string, cwd string, env []string, p sandbox.Policy) (sandbox.Confined, error) {

@@ -378,3 +378,16 @@ func TestClipOutputContextLayeredPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestClipOutputScrubsExtraSecretsWhenNotTruncated(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	const secret = "MY_SHORT_OUTPUT_EXTRA_SECRET_999"
+	raw := "ok token=" + secret + "\n"
+	out, spill, trunc := toolsbasic.ClipOutputContext(context.Background(), tools.Call{Workspace: t.TempDir()}, "bash", raw, 4096, secret)
+	if trunc || spill != "" {
+		t.Fatalf("unexpected truncation: trunc=%v spill=%q", trunc, spill)
+	}
+	if strings.Contains(out, secret) || !strings.Contains(out, "[redacted]") {
+		t.Fatalf("extraSecrets not scrubbed on short output: %q", out)
+	}
+}

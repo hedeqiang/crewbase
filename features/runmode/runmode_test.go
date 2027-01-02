@@ -283,6 +283,29 @@ func TestDeclaredPathArgs(t *testing.T) {
 	if _, denied := g.Check(ctx, d); !denied {
 		t.Fatal("fallback names not checked")
 	}
+	// B-01: declared PathArgs must NEVER skip values containing "://"
+	d = dec("sandbox", tools.CategoryRead, ws, map[string]any{"path": "x://../../../../../../etc/passwd"})
+	d.Tool = &tools.Tool{Name: "grep_search", PathArgs: []string{"path"}}
+	if _, denied := g.Check(ctx, d); !denied {
+		t.Fatal("declared PathArgs with :// traversal must be denied")
+	}
+	// Case-insensitive key lookup prevents {"PATH": ...} bypass
+	d = dec("sandbox", tools.CategoryRead, ws, map[string]any{"PATH": outside})
+	d.Tool = &tools.Tool{Name: "read_file", PathArgs: []string{"path"}}
+	if _, denied := g.Check(ctx, d); !denied {
+		t.Fatal("uppercase PATH key must be denied")
+	}
+	// Heuristic (undeclared) URLs with ".." or non-http(s) scheme must be denied
+	d = dec("sandbox", tools.CategoryRead, ws, map[string]any{"path": "https://example.com/../../../../../../etc/passwd"})
+	d.Tool = &tools.Tool{Name: "t"}
+	if _, denied := g.Check(ctx, d); !denied {
+		t.Fatal("heuristic URL containing .. must be denied")
+	}
+	d = dec("sandbox", tools.CategoryRead, ws, map[string]any{"path": "x://../../../../../../etc/passwd"})
+	d.Tool = &tools.Tool{Name: "t"}
+	if _, denied := g.Check(ctx, d); !denied {
+		t.Fatal("heuristic non-http scheme must be denied")
+	}
 }
 
 func TestGrantedRootsAllowed(t *testing.T) {

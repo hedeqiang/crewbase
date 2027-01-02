@@ -17,10 +17,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/shell"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -46,6 +49,7 @@ type job struct {
 	cancel     context.CancelFunc
 	secrets    []string // values given through bash's secrets, kept out of reports
 	localModel bool     // caller turn ran exclusively on a local model
+	scrubWrite func(string) string
 
 	mu       sync.Mutex
 	log      []byte // latest output, interleaved, at most jobLogBytes
@@ -61,27 +65,44 @@ func (j *job) write(_ string, p []byte) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.log = append(j.log, p...)
-	if over := len(j.log) - jobLogBytes; over > 0 {
-		j.log = append(j.log[:0], j.log[over:]...)
-		j.dropped += int64(over)
+	if len(j.log) > jobLogBytes {
+		if j.scrubWrite != nil {
+			j.log = []byte(j.scrubWrite(string(j.log)))
+		}
+		if over := len(j.log) - jobLogBytes; over > 0 {
+			for over < len(j.log) && !utf8.RuneStart(j.log[over]) {
+				over++
+			}
+			j.log = append(j.log[:0], j.log[over:]...)
+			j.dropped += int64(over)
+		}
 	}
 }
 
-// tail returns the last n bytes of output (whole lines when possible).
-func (j *job) tail(n int) (string, int64) {
+// tail scrubs the buffered log before slicing the last n bytes (UTF-8 safe,
+// whole lines when possible) so secrets straddling the cut boundary cannot
+// leak past redaction.
+func (j *job) tail(n int, scrub func(string) string) (string, int64) {
 	j.mu.Lock()
-	defer j.mu.Unlock()
-	b := j.log
+	raw := string(j.log)
 	skipped := j.dropped
-	if len(b) > n {
-		cut := len(b) - n
-		if i := strings.IndexByte(string(b[cut:]), '\n'); i >= 0 && i < 200 {
+	j.mu.Unlock()
+
+	if scrub != nil {
+		raw = scrub(raw)
+	}
+	if len(raw) > n {
+		cut := len(raw) - n
+		for cut < len(raw) && !utf8.RuneStart(raw[cut]) {
+			cut++
+		}
+		if i := strings.IndexByte(raw[cut:], '\n'); i >= 0 && i < 200 {
 			cut += i + 1
 		}
 		skipped += int64(cut)
-		b = b[cut:]
+		raw = raw[cut:]
 	}
-	return string(b), skipped
+	return raw, skipped
 }
 
 func (j *job) state() string {
@@ -159,6 +180,14 @@ func (js *jobs) start(callCtx context.Context, call tools.Call, command string, 
 		j.Session = call.Session.ID()
 		j.Thread = call.Thread
 	}
+	j.scrubWrite = func(s string) string {
+		// Re-check live model locality on buffer overflow so a job started on
+		// a local model does not skip regex redaction if the agent switched to
+		// a cloud model mid-flight.
+		local := j.localModel && js.isPureLocalAgent(j.Agent, j.Session)
+		scrubCtx := agentloop.WithLocalModel(js.c.Context(), local)
+		return redact.ScrubToolOutputFor(js.c, scrubCtx, s, j.secrets...)
+	}
 	req.Output = j.write
 	js.mu.Lock()
 	js.all[id] = j
@@ -203,6 +232,52 @@ func (js *jobs) prune(agentID string) {
 	}
 }
 
+// isPureLocalModel reports whether agent a (in sessionID) currently runs
+// exclusively on local LLM adapters (fail closed on channel sessions or when
+// any configured model/fallback is non-local or unknown).
+func (js *jobs) isPureLocalModel(a *agent.Agent, sessionID string) bool {
+	if a == nil || js.c == nil {
+		return false
+	}
+	if sessionID != "" {
+		if st, ok := kernel.Lookup[*session.Store](js.c, session.ServiceKey); ok && st != nil {
+			if ss, err := st.Get(sessionID); err == nil && ss != nil && ss.Meta().Kind == "channel" {
+				return false
+			}
+		}
+	}
+	llms, ok := kernel.Lookup[*llm.Registry](js.c, llm.ServiceKey)
+	if !ok || llms == nil {
+		return false
+	}
+	models := a.Spec().Models
+	if len(models) == 0 {
+		return false
+	}
+	for _, m := range models {
+		ad, ok := llms.Get(m.Provider)
+		if !ok || ad.Kind() != "local" {
+			return false
+		}
+	}
+	return true
+}
+
+func (js *jobs) isPureLocalAgent(agentID, sessionID string) bool {
+	if js.c == nil {
+		return false
+	}
+	reg, ok := kernel.Lookup[*agent.Registry](js.c, agent.ServiceKey)
+	if !ok || reg == nil {
+		return false
+	}
+	a, ok := reg.Get(agentID)
+	if !ok {
+		return false
+	}
+	return js.isPureLocalModel(a, sessionID)
+}
+
 // report tells the agent a job ended on its own.
 func (js *jobs) report(j *job) {
 	reg, ok := kernel.Lookup[*agent.Registry](js.c, agent.ServiceKey)
@@ -213,7 +288,14 @@ func (js *jobs) report(j *job) {
 	if !ok {
 		return
 	}
-	out, skipped := j.tail(6000)
+	// Re-check live whether the target agent is still pure local before
+	// skipping broad regex redaction on the enqueued completion report.
+	local := j.localModel && js.isPureLocalModel(a, j.Session)
+	scrubCtx := agentloop.WithLocalModel(js.c.Context(), local)
+	scrub := func(s string) string {
+		return redact.ScrubToolOutputFor(js.c, scrubCtx, s, j.secrets...)
+	}
+	out, skipped := j.tail(6000, scrub)
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Background command finished] %s `%s`: %s.\n", j.ID, oneLine(j.Command, 200), j.state())
 	if strings.TrimSpace(out) != "" {
@@ -230,8 +312,7 @@ func (js *jobs) report(j *job) {
 	b.WriteString("If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.")
 	// A report is a message, not a tool result: the redaction of tool
 	// results does not see it, and it is saved and sent to the model as is.
-	scrubCtx := agentloop.WithLocalModel(js.c.Context(), j.localModel)
-	text := redact.ScrubToolOutputFor(js.c, scrubCtx, b.String(), j.secrets...)
+	text := scrub(b.String())
 	_, _ = a.Enqueue(agent.Input{Session: j.Session, Thread: j.Thread, Text: text, From: "job", Tag: "job:" + j.ID})
 }
 
@@ -245,7 +326,7 @@ func (js *jobs) tools() []*tools.Tool {
 				"max_bytes": tools.Prop("integer", "How much of the latest output to return (default 8000)."),
 			}, "id"),
 			Category: tools.CategoryNone,
-			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
 				j, ok := js.get(call.Agent, call.String("id"))
 				if !ok {
 					return tools.Errorf("no background job %q (job_list shows yours)", call.String("id")), nil
@@ -257,7 +338,10 @@ func (js *jobs) tools() []*tools.Tool {
 				if a.MaxBytes <= 0 || a.MaxBytes > 64000 {
 					a.MaxBytes = 8000
 				}
-				out, skipped := j.tail(a.MaxBytes)
+				scrub := func(s string) string {
+					return redact.ScrubToolOutputFor(js.c, ctx, s, j.secrets...)
+				}
+				out, skipped := j.tail(a.MaxBytes, scrub)
 				var b strings.Builder
 				fmt.Fprintf(&b, "%s: %s\n", j.ID, j.state())
 				if skipped > 0 {

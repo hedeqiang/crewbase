@@ -40,8 +40,11 @@ var (
 )
 
 // SpillBaseDir returns the base temporary directory under which
-// session-scoped spilled tool outputs are stored.
+// session-scoped spilled tool outputs are stored (isolated per UID on Unix).
 func SpillBaseDir() string {
+	if uid := os.Getuid(); uid >= 0 {
+		return filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d", spillRootName, uid))
+	}
 	return filepath.Join(os.TempDir(), spillRootName)
 }
 
@@ -101,6 +104,9 @@ func ClipOutputContext(ctx context.Context, call tools.Call, label, raw string, 
 		maxBytes = DefaultMaxResultBytes
 	}
 	if len(raw) <= maxBytes {
+		if len(extraSecrets) > 0 {
+			return redact.ScrubToolOutput(redact.WithToolPatterns(ctx, false), raw, extraSecrets...), "", false
+		}
 		return raw, "", false
 	}
 	clean := redact.ScrubToolOutput(ctx, raw, extraSecrets...)
@@ -211,6 +217,9 @@ func ensurePrivateDir(path string) error {
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 		return fmt.Errorf("spill directory %q is not a regular directory", path)
 	}
+	if err := checkDirOwner(fi, path); err != nil {
+		return err
+	}
 	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		if err := os.Chmod(path, 0o700); err != nil {
 			return err
@@ -219,6 +228,9 @@ func ensurePrivateDir(path string) error {
 		if err != nil || fi2.Mode()&os.ModeSymlink != 0 || !fi2.IsDir() || fi2.Mode().Perm() != 0o700 {
 			return fmt.Errorf("spill directory %q has unsafe permissions", path)
 		}
+		if err := checkDirOwner(fi2, path); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -226,6 +238,10 @@ func ensurePrivateDir(path string) error {
 func writeSpillFile(dir, label, content string) (string, error) {
 	spillMu.Lock()
 	defer spillMu.Unlock()
+
+	if spillMaxBytes > 0 && int64(len(content)) > spillMaxBytes {
+		return "", fmt.Errorf("spill content (%d bytes) exceeds session quota (%d bytes)", len(content), spillMaxBytes)
+	}
 
 	base := SpillBaseDir()
 	if err := ensurePrivateDir(base); err != nil {

@@ -19,10 +19,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/hedeqiang/crewbase/core/agentloop"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hedeqiang/crewbase/core/agentloop"
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -148,15 +150,17 @@ func (g *Guard) Check(ctx context.Context, d *tools.Decision) (string, bool) {
 	if d.Tool != nil {
 		extra = append(extra, d.Tool.AllowedRoots...)
 	}
-	return checkPaths(call, argNames(d.Tool), extra...)
+	names, explicit := argNames(d.Tool)
+	return checkPaths(call, names, explicit, extra...)
 }
 
-// argNames is the tool's declared path arguments, or the well-known names.
-func argNames(t *tools.Tool) []string {
+// argNames is the tool's declared path arguments (explicit=true), or the
+// well-known heuristic names (explicit=false).
+func argNames(t *tools.Tool) ([]string, bool) {
 	if t != nil && len(t.PathArgs) > 0 {
-		return t.PathArgs
+		return t.PathArgs, true
 	}
-	return PathArgs
+	return PathArgs, false
 }
 
 func (g *Guard) readOnly(ctx context.Context, cat string) (string, bool) {
@@ -187,8 +191,8 @@ func (g *Guard) readOnly(ctx context.Context, cat string) (string, bool) {
 }
 
 // checkPaths denies path arguments that leave the workspace.
-func checkPaths(call *tools.Call, names []string, granted ...string) (string, bool) {
-	paths := pathArgs(call, names)
+func checkPaths(call *tools.Call, names []string, explicit bool, granted ...string) (string, bool) {
+	paths := pathArgs(call, names, explicit)
 	if len(paths) == 0 {
 		return "", false
 	}
@@ -219,27 +223,55 @@ func checkPaths(call *tools.Call, names []string, granted ...string) (string, bo
 	return "", false
 }
 
-func pathArgs(call *tools.Call, names []string) []string {
+func pathArgs(call *tools.Call, names []string, explicit bool) []string {
 	var m map[string]any
 	if call.Decode(&m) != nil {
 		return nil
 	}
+	skip := func(s string) bool {
+		// Declared Tool.PathArgs are always file-system paths and never skipped
+		// for containing "://". Only heuristic path-arg names may carry HTTP(S)
+		// URLs (without any ".." traversal segments).
+		return !explicit && isHeuristicHTTPURL(s)
+	}
 	var out []string
-	for _, k := range names {
-		switch v := m[k].(type) {
+	for mk, mv := range m {
+		matched := false
+		for _, k := range names {
+			if strings.EqualFold(mk, k) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		switch v := mv.(type) {
 		case string:
-			if v != "" && !strings.Contains(v, "://") {
+			if v != "" && !skip(v) {
 				out = append(out, v)
 			}
 		case []any:
 			for _, x := range v {
-				if s, ok := x.(string); ok && s != "" && !strings.Contains(s, "://") {
+				if s, ok := x.(string); ok && s != "" && !skip(s) {
 					out = append(out, s)
 				}
 			}
 		}
 	}
 	return out
+}
+
+func isHeuristicHTTPURL(s string) bool {
+	if strings.Contains(s, "..") {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
 }
 
 // realPath resolves symlinks; a missing tail is appended to its resolved

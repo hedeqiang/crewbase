@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/capabilities/shell"
@@ -151,6 +152,38 @@ func TestOutputCap(t *testing.T) {
 	r, _ = l.Exec(context.Background(), shell.ExecRequest{Command: "echo short", Cwd: t.TempDir(), Policy: full, MaxOutput: 10})
 	if r.Truncated || r.Stdout != "short\n" {
 		t.Fatal(r)
+	}
+
+	// UTF-8 safe truncation: multibyte Chinese runes straddling head/tail cuts must stay valid UTF-8.
+	lUTF8 := newLocal(t, shelllocal.Config{MaxOutput: 101}, nil)
+	r, err = lUTF8.Exec(context.Background(), shell.ExecRequest{
+		Command: `i=0; while [ $i -lt 80 ]; do printf '中文日志测试'; i=$((i+1)); done`,
+		Cwd:     t.TempDir(), Policy: full,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Truncated || !utf8.ValidString(r.Stdout) {
+		t.Fatalf("expected valid UTF-8 truncated output, truncated=%v valid=%v", r.Truncated, utf8.ValidString(r.Stdout))
+	}
+
+	// Redact before truncating: PEM private key spanning across head -> dropped -> tail must be redacted.
+	lRed := newLocal(t, shelllocal.Config{MaxOutput: 400}, nil)
+	r, err = lRed.Exec(context.Background(), shell.ExecRequest{
+		Command: `printf '%s\n' 'prefix' '-----BEGIN RSA PRIVATE KEY-----'; i=0; while [ $i -lt 80 ]; do printf '%s\n' 'SECRETKEYBODYLINE1234567890'; i=$((i+1)); done; printf '%s\n' '-----END RSA PRIVATE KEY-----' 'suffix'`,
+		Cwd:     t.TempDir(), Policy: full,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Truncated {
+		t.Fatalf("expected truncation")
+	}
+	if strings.Contains(r.Stdout, "SECRETKEYBODYLINE1234567890") {
+		t.Fatalf("PEM secret leaked past capBuf truncation: %q", r.Stdout)
+	}
+	if !strings.Contains(r.Stdout, "suffix") {
+		t.Fatalf("expected trailing suffix preserved: %q", r.Stdout)
 	}
 }
 
