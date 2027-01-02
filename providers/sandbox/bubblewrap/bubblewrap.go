@@ -178,7 +178,7 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	if p.Mode == sandbox.ModeWorkspaceWrite {
 		roots = append(roots, p.WritableRoots...)
 		for _, kv := range env {
-			if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" && isAllowedTempDir(v) {
+			if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" && resolve(v) != "/tmp" && isAllowedTempDir(v) {
 				roots = append(roots, v)
 			}
 		}
@@ -232,7 +232,7 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	}
 	// Mask spilled tool output directories in all modes so sandboxed commands
 	// can neither read nor tamper with other sessions' spilled outputs.
-	spillDirs, spillFiles := existingSpillPaths(env)
+	spillDirs, spillFiles := existingSpillPaths(env, bound)
 	for _, r := range spillDirs {
 		args = append(args, "--tmpfs", r, "--remount-ro", r)
 	}
@@ -253,7 +253,7 @@ func spillDirNames() []string {
 	return names
 }
 
-func existingSpillPaths(env []string) (dirs, files []string) {
+func existingSpillPaths(env, bound []string) (dirs, files []string) {
 	candidates := []string{os.TempDir(), "/var/tmp"}
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
@@ -264,15 +264,21 @@ func existingSpillPaths(env []string) (dirs, files []string) {
 	names := spillDirNames()
 	for _, base := range candidates {
 		r := resolve(base)
-		if r == "" || r == "/" || r == "/tmp" || strings.HasPrefix(r, "/tmp/") {
+		if r == "" || r == "/" {
 			continue
 		}
+		underTmp := pathWithin(r, "/tmp")
 		for _, name := range names {
 			sp := filepath.Join(r, name)
 			if seen[sp] {
 				continue
 			}
 			seen[sp] = true
+			// Base args already mount a private --tmpfs /tmp. Skip spill paths
+			// under /tmp unless a writable --bind-try root re-exposes them.
+			if underTmp && !overlapsAny(sp, bound) {
+				continue
+			}
 			fi, err := os.Lstat(sp)
 			if err != nil {
 				continue
@@ -285,6 +291,25 @@ func existingSpillPaths(env []string) (dirs, files []string) {
 		}
 	}
 	return dirs, files
+}
+
+func pathWithin(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	if root == "/" {
+		return strings.HasPrefix(path, "/")
+	}
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+}
+
+func overlapsAny(path string, roots []string) bool {
+	for _, root := range roots {
+		if pathWithin(path, root) || pathWithin(root, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bubblewrap) Confine(ctx context.Context, argv []string, cwd string, env []string, p sandbox.Policy) (sandbox.Confined, error) {

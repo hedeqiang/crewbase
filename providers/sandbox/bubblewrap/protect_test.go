@@ -116,6 +116,20 @@ func TestArgsProtectOnlyInsideWritable(t *testing.T) {
 	}
 }
 
+func hasBindTryCovering(args []string, target string) bool {
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] != "--bind-try" {
+			continue
+		}
+		root := args[i+1]
+		if target == root || strings.HasPrefix(target, root+string(filepath.Separator)) ||
+			strings.HasPrefix(root, target+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestArgsReadOnlyWorkspaceInWritableTemp(t *testing.T) {
 	tmp := realDir(t)
 	ws := filepath.Join(tmp, "ws")
@@ -124,8 +138,9 @@ func TestArgsReadOnlyWorkspaceInWritableTemp(t *testing.T) {
 	spill := filepath.Join(tmp, "crewbase-tool-outputs")
 	os.MkdirAll(spill, 0o700)
 
-	// B-03: In ModeReadOnly, neither TMPDIR nor ExtraWritable may be bound writable,
-	// and crewbase-tool-outputs must still be masked with --tmpfs/--remount-ro.
+	// B-03: In ModeReadOnly, neither TMPDIR nor ExtraWritable may be bound writable.
+	// If spill lives under /tmp/, private --tmpfs /tmp already hides it (and no
+	// --bind-try may re-expose it); otherwise it must be masked explicitly.
 	pRO := sandbox.PolicyFor(agent.ModeReadOnly, ws, nil)
 	argsRO := bubblewrap.New(bubblewrap.Config{ExtraWritable: []string{extra}}).Args(pRO, ws, []string{"TMPDIR=" + tmp})
 	if index(argsRO, "--bind-try", tmp, tmp) >= 0 {
@@ -134,12 +149,54 @@ func TestArgsReadOnlyWorkspaceInWritableTemp(t *testing.T) {
 	if index(argsRO, "--bind-try", extra, extra) >= 0 {
 		t.Fatalf("read-only mode must not bind ExtraWritable writable: %q", argsRO)
 	}
-	if index(argsRO, "--tmpfs", spill, "--remount-ro", spill) < 0 {
-		t.Fatalf("read-only mode must mask crewbase-tool-outputs: %q", argsRO)
+	if strings.HasPrefix(spill, "/tmp/") {
+		if index(argsRO, "--tmpfs", "/tmp") < 0 {
+			t.Fatalf("read-only mode must hide /tmp via --tmpfs /tmp: %q", argsRO)
+		}
+		if hasBindTryCovering(argsRO, spill) {
+			t.Fatalf("read-only mode must not re-expose /tmp spill via --bind-try: %q", argsRO)
+		}
+		if index(argsRO, "--tmpfs", spill) >= 0 {
+			t.Fatalf("read-only mode should not emit redundant spill mount inside private /tmp: %q", argsRO)
+		}
+	} else if index(argsRO, "--tmpfs", spill, "--remount-ro", spill) < 0 {
+		t.Fatalf("read-only mode must mask non-/tmp crewbase-tool-outputs: %q", argsRO)
+	}
+
+	// Also verify explicit masking for a non-/tmp TMPDIR in ModeReadOnly on all platforms
+	// (including Linux, where t.TempDir() defaults to /tmp).
+	nonTmpBase := "/var/tmp"
+	if _, err := os.Stat(nonTmpBase); err != nil {
+		nonTmpBase, _ = os.UserHomeDir()
+	}
+	nonTmpRaw, err := os.MkdirTemp(nonTmpBase, "crewbase-bw-nontmp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(nonTmpRaw) })
+	nonTmp, err := filepath.EvalSymlinks(nonTmpRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonTmpWs := filepath.Join(nonTmp, "ws")
+	nonTmpSpill := filepath.Join(nonTmp, "crewbase-tool-outputs")
+	if err := os.MkdirAll(nonTmpWs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nonTmpSpill, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pNonTmpRO := sandbox.PolicyFor(agent.ModeReadOnly, nonTmpWs, nil)
+	argsNonTmpRO := bubblewrap.New(bubblewrap.Config{}).Args(pNonTmpRO, nonTmpWs, []string{"TMPDIR=" + nonTmp})
+	if index(argsNonTmpRO, "--bind-try", nonTmp, nonTmp) >= 0 {
+		t.Fatalf("read-only mode must not bind non-/tmp TMPDIR writable: %q", argsNonTmpRO)
+	}
+	if index(argsNonTmpRO, "--tmpfs", nonTmpSpill, "--remount-ro", nonTmpSpill) < 0 {
+		t.Fatalf("read-only mode must mask non-/tmp crewbase-tool-outputs: %q", argsNonTmpRO)
 	}
 
 	// In ModeWorkspaceWrite, TMPDIR and ExtraWritable are bound writable,
-	// and crewbase-tool-outputs is still masked afterwards.
+	// and crewbase-tool-outputs is still masked afterwards (including under /tmp/).
 	pRW := sandbox.PolicyFor(agent.ModeSandbox, ws, nil)
 	argsRW := bubblewrap.New(bubblewrap.Config{ExtraWritable: []string{extra}}).Args(pRW, ws, []string{"TMPDIR=" + tmp})
 	bindTmp := index(argsRW, "--bind-try", tmp, tmp)
@@ -150,6 +207,59 @@ func TestArgsReadOnlyWorkspaceInWritableTemp(t *testing.T) {
 	}
 	if maskSpill < bindTmp {
 		t.Fatalf("workspace-write mode must mask crewbase-tool-outputs after binding TMPDIR: %q", argsRW)
+	}
+}
+
+func TestArgsWorkspaceWriteMasksSpillUnderTmp(t *testing.T) {
+	// Simulate Linux t.TempDir() where TMPDIR lives under /tmp/...
+	rawTmp, err := os.MkdirTemp("/tmp", "crewbase-bw-tmp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(rawTmp) })
+	tmp, err := filepath.EvalSymlinks(rawTmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(tmp, "ws")
+	spill := filepath.Join(tmp, "crewbase-tool-outputs")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(spill, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// ModeWorkspaceWrite binds TMPDIR under /tmp/... writable, so it must
+	// explicitly mask crewbase-tool-outputs after the --bind-try mount.
+	pRW := sandbox.PolicyFor(agent.ModeSandbox, ws, nil)
+	argsRW := bubblewrap.New(bubblewrap.Config{}).Args(pRW, ws, []string{"TMPDIR=" + rawTmp})
+	bindTmp := index(argsRW, "--bind-try", tmp, tmp)
+	maskSpill := index(argsRW, "--tmpfs", spill, "--remount-ro", spill)
+	if bindTmp < 0 {
+		t.Fatalf("workspace-write mode must bind /tmp TMPDIR writable: %q", argsRW)
+	}
+	if maskSpill < bindTmp {
+		t.Fatalf("workspace-write mode must mask /tmp crewbase-tool-outputs after --bind-try: %q", argsRW)
+	}
+
+	// ModeReadOnly never binds TMPDIR; when resolved under /tmp/ (Linux),
+	// private --tmpfs /tmp already hides spill without emitting a redundant mount.
+	pRO := sandbox.PolicyFor(agent.ModeReadOnly, ws, nil)
+	argsRO := bubblewrap.New(bubblewrap.Config{}).Args(pRO, ws, []string{"TMPDIR=" + rawTmp})
+	if index(argsRO, "--bind-try", tmp, tmp) >= 0 {
+		t.Fatalf("read-only mode must not bind /tmp TMPDIR writable: %q", argsRO)
+	}
+	if strings.HasPrefix(spill, "/tmp/") {
+		if index(argsRO, "--tmpfs", "/tmp") < 0 {
+			t.Fatalf("read-only mode must mount private /tmp tmpfs: %q", argsRO)
+		}
+		if hasBindTryCovering(argsRO, spill) {
+			t.Fatalf("read-only mode must not re-expose /tmp spill via --bind-try: %q", argsRO)
+		}
+		if index(argsRO, "--tmpfs", spill) >= 0 {
+			t.Fatalf("read-only mode should not emit redundant spill mount inside private /tmp: %q", argsRO)
+		}
 	}
 }
 
