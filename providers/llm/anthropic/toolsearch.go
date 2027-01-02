@@ -174,36 +174,45 @@ func placeToolBreakpoint(ts []sdk.ToolUnionParam) bool {
 	return false
 }
 
-// placeMessageBreakpoint puts cache_control on the last block of the last
-// message that can carry it; it reports whether it placed one.
+func isSystemReminderText(s string) bool {
+	return strings.HasPrefix(s, "<system-reminder>") && strings.HasSuffix(s, "</system-reminder>")
+}
+
+// placeMessageBreakpoint puts cache_control on the last persistent block
+// (skipping transient <system-reminder> text blocks) of the last message
+// that has one, falling back to earlier messages when a trailing message
+// contains only transient reminders or non-cacheable blocks; it reports
+// whether it placed one.
 func placeMessageBreakpoint(msgs []sdk.MessageParam) bool {
-	if len(msgs) == 0 {
-		return false
-	}
-	var bs []sdk.ContentBlockParamUnion
-	switch last := msgs[len(msgs)-1]; {
-	case last.OfUser != nil:
-		bs = last.OfUser.Content
-	case last.OfAssistant != nil:
-		bs = last.OfAssistant.Content
-	}
-	for i := len(bs) - 1; i >= 0; i-- {
-		cc := sdk.NewCacheControlEphemeralParam()
-		switch b := bs[i]; {
-		case b.OfText != nil:
-			b.OfText.CacheControl = cc
-		case b.OfToolResult != nil:
-			b.OfToolResult.CacheControl = cc
-		case b.OfImage != nil:
-			b.OfImage.CacheControl = cc
-		case b.OfDocument != nil:
-			b.OfDocument.CacheControl = cc
-		case b.OfToolUse != nil:
-			b.OfToolUse.CacheControl = cc
-		default:
-			continue // thinking, provider blocks: not marked
+	for mi := len(msgs) - 1; mi >= 0; mi-- {
+		var bs []sdk.ContentBlockParamUnion
+		switch m := msgs[mi]; {
+		case m.OfUser != nil:
+			bs = m.OfUser.Content
+		case m.OfAssistant != nil:
+			bs = m.OfAssistant.Content
 		}
-		return true
+		for i := len(bs) - 1; i >= 0; i-- {
+			cc := sdk.NewCacheControlEphemeralParam()
+			switch b := bs[i]; {
+			case b.OfText != nil:
+				if isSystemReminderText(b.OfText.Text) {
+					continue
+				}
+				b.OfText.CacheControl = cc
+			case b.OfToolResult != nil:
+				b.OfToolResult.CacheControl = cc
+			case b.OfImage != nil:
+				b.OfImage.CacheControl = cc
+			case b.OfDocument != nil:
+				b.OfDocument.CacheControl = cc
+			case b.OfToolUse != nil:
+				b.OfToolUse.CacheControl = cc
+			default:
+				continue // thinking, provider blocks: not marked
+			}
+			return true
+		}
 	}
 	return false
 }

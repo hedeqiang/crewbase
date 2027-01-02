@@ -566,6 +566,13 @@ func TestHarnessToolSearchAndAnthropicCacheBreakpoints(t *testing.T) {
 	if err := e.llms.Register(e.h.Root(), anthAd); err != nil {
 		t.Fatal(err)
 	}
+	// Inject a transient reminder to verify Anthropic places its message
+	// cache breakpoint on the persistent block, never on <system-reminder>.
+	agentloop.Request.Use(e.h.Root(), func(ctx context.Context, args agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {
+		args.Request.Reminders = append(args.Request.Reminders, "Task board: #1 [ready] build dashboard")
+		return next(ctx, args)
+	})
+
 	aNative, err := e.agents.Create(agent.Spec{
 		Name:   "NativeUI",
 		Models: []llm.ModelRef{{Provider: "anthropic-eval", Model: "claude-opus-5-6"}},
@@ -624,14 +631,53 @@ func TestHarnessToolSearchAndAnthropicCacheBreakpoints(t *testing.T) {
 			sawSearch, sawPreviewOpen, sawShowPage, sawDeferredBrowser)
 	}
 
-	// Verify dual system blocks and total cache_control breakpoints <= 4.
+	// Verify dual system blocks, uncached tail <system-reminder>, persistent
+	// message breakpoint, and total cache_control breakpoints <= 4.
 	sysBlocks, _ := body["system"].([]any)
 	if len(sysBlocks) != 2 {
 		t.Fatalf("expected 2 Anthropic system blocks (stable prefix + volatile memory), got %d", len(sysBlocks))
 	}
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatal("Anthropic request missing messages")
+	}
+	lastContent, _ := msgs[len(msgs)-1].(map[string]any)["content"].([]any)
+	if len(lastContent) < 2 {
+		t.Fatalf("expected persistent block + uncached reminder block, got %v", lastContent)
+	}
+	tailBlock := lastContent[len(lastContent)-1].(map[string]any)
+	if txt, _ := tailBlock["text"].(string); !isSystemReminderText(txt) {
+		t.Fatalf("expected trailing <system-reminder> block, got %v", tailBlock)
+	}
+	if tailBlock["cache_control"] != nil {
+		t.Fatalf("transient <system-reminder> block must NOT carry cache_control: %v", tailBlock)
+	}
+	prevBlock := lastContent[len(lastContent)-2].(map[string]any)
+	if prevBlock["cache_control"] == nil {
+		t.Fatalf("persistent block before <system-reminder> should carry cache_control: %v", prevBlock)
+	}
 	totalCC := countCacheControl(body)
 	if totalCC == 0 || totalCC > anthropic.MaxCacheBreakpoints {
 		t.Fatalf("Anthropic cache_control count = %d, want in [1, %d]", totalCC, anthropic.MaxCacheBreakpoints)
+	}
+
+	// Non-Claude-5.6 model must also receive dual system blocks (B-15).
+	aSonnet55, err := e.agents.Create(agent.Spec{
+		Name:   "Sonnet55",
+		Models: []llm.ModelRef{{Provider: "anthropic-eval", Model: "claude-sonnet-5-5"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err = agentloop.RunInput(t.Context(), e.h.Root(), aSonnet55, agent.Input{Text: "hello"}, nil)
+	if err != nil || end.Status != "completed" {
+		t.Fatalf("claude-sonnet-5-5 run failed: end=%+v err=%v", end, err)
+	}
+	mu.Lock()
+	body55 := captured
+	mu.Unlock()
+	if sys55, _ := body55["system"].([]any); len(sys55) != 2 {
+		t.Fatalf("claude-sonnet-5-5 should also get 2 Anthropic system blocks, got %d", len(sys55))
 	}
 }
 

@@ -297,7 +297,6 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 	if thread == "" {
 		thread = str(m.ParentId)
 	}
-	hasReplyRef := thread != ""
 	if thread == "" {
 		thread = str(m.ThreadId)
 	}
@@ -307,7 +306,7 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 		MessageID:   str(m.MessageId),
 		Thread:      thread,
 		Text:        strings.TrimSpace(text),
-		Direct:      direct || hasReplyRef,
+		Direct:      direct,
 		Private:     str(m.ChatType) == "p2p",
 		Attachments: atts,
 	}, true

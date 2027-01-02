@@ -43,8 +43,11 @@ func IsLocalModel(ctx context.Context) bool {
 // is nil or has no explicitly configured models, or when any configured
 // fallback is non-local (API or gateway), so tool results recorded in the
 // session cannot leak to a cloud provider on failover.
-func (l *loop) isPureLocalModel(a *agent.Agent, ref llm.ModelRef) bool {
+func (l *loop) isPureLocalModel(a *agent.Agent, ss *session.Session, ref llm.ModelRef) bool {
 	if l.llms == nil || ref.Provider == "" || a == nil {
+		return false
+	}
+	if ss != nil && ss.Meta().Kind == "channel" {
 		return false
 	}
 	models := a.Spec().Models
@@ -72,11 +75,12 @@ const (
 	maxParallelDelegates = subagent.DefaultMaxConcurrent
 )
 
-func (l *loop) delegateConcurrencyLimit() int {
+func (l *loop) delegateConcurrencyLimit(agentID string) int {
 	if l.c != nil {
 		if svc, ok := kernel.Lookup[*subagent.Service](l.c, subagent.ServiceKey); ok && svc != nil {
 			if n := svc.Limits().MaxConcurrent; n > 0 {
-				return min(n, maxParallelTools)
+				avail := max(1, n-svc.Active(agentID))
+				return min(avail, maxParallelTools)
 			}
 		}
 	}
@@ -158,11 +162,11 @@ func (l *loop) parallelMode(agentID string, ss *session.Session, ssKind string, 
 	if !ok {
 		return parallelNone
 	}
-	if cat != tools.CategoryRead && cat != tools.CategoryNone {
-		return parallelNone
-	}
-	if call.Name == "delegate" {
+	if call.Name == "delegate" && (cat == tools.CategoryRead || cat == tools.CategoryNone) {
 		return parallelDelegate
+	}
+	if cat != tools.CategoryRead {
+		return parallelNone
 	}
 	return parallelRead
 }
@@ -214,7 +218,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 	}
 
 	toolCtx := ctx
-	if l.isPureLocalModel(a, ref) {
+	if l.isPureLocalModel(a, ss, ref) {
 		toolCtx = WithLocalModel(ctx, true)
 	}
 
@@ -331,7 +335,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		ran := make([]bool, len(batch))
 		limit := maxParallelTools
 		if kind == parallelDelegate {
-			limit = l.delegateConcurrencyLimit()
+			limit = l.delegateConcurrencyLimit(agentID)
 		}
 		sem := make(chan struct{}, min(limit, len(batch)))
 		var wg sync.WaitGroup

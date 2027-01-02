@@ -290,12 +290,29 @@ func resultResponse(r *llm.ToolResult) map[string]any {
 	return map[string]any{"output": r.Content}
 }
 
+func (a *Adapter) cachedModels() []llm.ModelInfo {
+	if len(a.static) > 0 {
+		out := make([]llm.ModelInfo, 0, len(a.static))
+		for _, m := range a.static {
+			mi := m.Info(a.id, nil)
+			if mi.Capabilities == nil && mi.Kind == "" {
+				mi.Capabilities = []string{"tools", "vision", "long-context"}
+			}
+			out = append(out, mi)
+		}
+		return out
+	}
+	a.mu.Lock()
+	out := append([]llm.ModelInfo(nil), a.cached...)
+	a.mu.Unlock()
+	return out
+}
+
 // AcceptsFile: Gemini reads images and PDFs inline (multimodal models).
 func (a *Adapter) AcceptsFile(model, mime string) bool {
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
-		ms, _ := a.Models(context.Background())
-		if has, known := llm.ModelCap(ms, model, "vision"); known {
+		if has, known := llm.ModelCap(a.cachedModels(), model, "vision"); known {
 			return has
 		}
 		return strings.HasPrefix(model, "gemini")
@@ -472,7 +489,8 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	// one reply's computer actions run as a batch
 	batch := fmt.Sprintf("gemini_turn_%d_%d", time.Now().UnixNano(), a.seq.Add(1))
 	computer := a.computerTool(req, model) != nil
-	for resp, err := range cl.Models.GenerateContentStream(common.Streaming(ctx), model, a.mapContents(model, req.Messages), a.config(req, model)) {
+	msgs := llm.ApplyReminders(req.Messages, req.Reminders)
+	for resp, err := range cl.Models.GenerateContentStream(common.Streaming(ctx), model, a.mapContents(model, msgs), a.config(req, model)) {
 		if err != nil {
 			return llm.Response{}, a.classifyErr(ctx, err, key)
 		}
@@ -542,6 +560,9 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	if blockReason != "" && empty {
 		return llm.Response{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "prompt blocked: " + blockReason}
 	}
+	if finish == genai.FinishReasonMalformedFunctionCall || finish == genai.FinishReasonUnexpectedToolCall {
+		return llm.Response{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response stopped: " + string(finish)}
+	}
 	if blockedReasons[finish] && empty {
 		return llm.Response{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response stopped: " + string(finish)}
 	}
@@ -560,6 +581,8 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	}
 	stop := "end"
 	switch {
+	case blockReason != "" || blockedReasons[finish]:
+		stop = llm.StopRefusal
 	case len(calls) > 0:
 		stop = "tool_use"
 	case finish == genai.FinishReasonMaxTokens:

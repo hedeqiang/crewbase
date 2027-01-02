@@ -60,7 +60,7 @@ var (
 	_ llm.VideoGenerator = (*Adapter)(nil)
 
 	imageSizeRe = regexp.MustCompile(`^(512px|1K|2K|4K)$`)
-	fileNameRe  = regexp.MustCompile(`/v1beta/(files/[A-Za-z0-9_-]+)`)
+	fileNameRe  = regexp.MustCompile(`/(?:v1|v1beta|v1alpha)/(files/[A-Za-z0-9_-]+)`)
 )
 
 func (a *Adapter) apiBase() string {

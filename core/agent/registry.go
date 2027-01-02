@@ -295,6 +295,9 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 			break
 		}
 	} else {
+		if !validID(spec.ID) {
+			return nil, fmt.Errorf("invalid agent id %q", spec.ID)
+		}
 		r.mu.Lock()
 		if _, exists := r.agents[spec.ID]; exists {
 			r.mu.Unlock()
@@ -311,6 +314,10 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 		r.unreserve(spec.ID)
 		return nil, err
 	}
+	cleanup := func() {
+		r.unreserve(spec.ID)
+		r.dropUnusedSession(ss.ID())
+	}
 	spec.Session = ss.ID()
 	ws := filepath.Join(r.root, "workspaces", spec.ID)
 	if b := r.base(); !spec.Ephemeral && b != filepath.Join(r.root, "workspaces") {
@@ -318,7 +325,7 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 		spec.Home = ws
 	}
 	if err := os.MkdirAll(ws, 0o755); err != nil {
-		r.unreserve(spec.ID)
+		cleanup()
 		return nil, err
 	}
 	if spec.Kind != KindChat {
@@ -330,10 +337,20 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 		writeIfMissing(filepath.Join(ws, "MEMORY.md"), "# Memory\n\n")
 	}
 	if err := r.persist(spec); err != nil {
-		r.unreserve(spec.ID)
+		cleanup()
 		return nil, err
 	}
-	return r.publish(spec)
+	a, err := r.publish(spec)
+	if err != nil {
+		if spec.Ephemeral {
+			_ = os.Remove(r.ephemeralPath(spec.ID))
+		} else {
+			_ = os.Remove(r.specPath(spec.ID))
+		}
+		cleanup()
+		return nil, err
+	}
+	return a, nil
 }
 
 func (r *Registry) unreserve(id string) {

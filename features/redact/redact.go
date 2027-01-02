@@ -340,7 +340,7 @@ func (c *setCache) get(src SecretSource) *secretSet {
 // streamTailRe matches an incomplete secret token prefix at the very end of a
 // streamed chunk so it is held until the next chunk arrives (only used when
 // RedactStreamPatterns is explicitly enabled).
-var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?-{0,5}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github_pat|xox[abprs]?|AKI|ASI|cb|AIz|Bear(?:er)?)|-{2,5}(?:B(?:E(?:G(?:I(?:N)?)?)?)?)?)$`)
+var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?-{0,5}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github(?:_(?:p(?:a(?:t)?)?)?)?|xox[abprs]?|AKI|ASI|cbd?|AIz?|Be(?:a(?:r(?:e(?:r)?)?)?)?)|-{2,5}(?:B(?:E(?:G(?:I(?:N)?)?)?)?)?)$`)
 
 const (
 	maxStreamHold      = 256
@@ -381,14 +381,32 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *se
 		sr.active.Store(int32(len(sr.streams)))
 		sr.mu.Unlock()
 	}()
-	if len(sr.streams) > maxStreamEntries {
+	if _, exists := sr.streams[key]; !exists && len(sr.streams) >= maxStreamEntries {
 		for k, st := range sr.streams {
 			if now.Sub(st.updated) > streamEntryTTL {
 				delete(sr.streams, k)
 			}
 		}
-		if len(sr.streams) > maxStreamEntries {
-			sr.streams = map[any]*streamState{}
+		for len(sr.streams) >= maxStreamEntries {
+			var oldestKey any
+			var oldestTime time.Time
+			var oldestNonPEMKey any
+			var oldestNonPEMTime time.Time
+			for k, st := range sr.streams {
+				if oldestKey == nil || st.updated.Before(oldestTime) {
+					oldestKey, oldestTime = k, st.updated
+				}
+				if !st.inPEM && (oldestNonPEMKey == nil || st.updated.Before(oldestNonPEMTime)) {
+					oldestNonPEMKey, oldestNonPEMTime = k, st.updated
+				}
+			}
+			if oldestNonPEMKey != nil {
+				delete(sr.streams, oldestNonPEMKey)
+			} else if oldestKey != nil {
+				delete(sr.streams, oldestKey)
+			} else {
+				break
+			}
 		}
 	}
 	if ch.Type != "text" && ch.Type != "thinking" {

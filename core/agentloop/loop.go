@@ -446,15 +446,17 @@ func (tr *turnRunner) runModelLoop() {
 	var verification *Verification
 	var reason string
 	finished := false
+	continuing := false
 	for tr.steps < l.cfg.MaxSteps {
 		if tr.ctx.Err() != nil || (in.Remote != "" && l.c.Host().Closing()) {
 			tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 			return
 		}
-		if tr.steps > 0 {
+		if tr.steps > 0 && !continuing {
 			// a message sent while the agent works is seen at the next step
 			l.join(tr.ctx, a, ss, in, &tr.joined, &tr.wanted)
 		}
+		continuing = false
 		tr.steps++
 		var resp llm.Response
 		var err error
@@ -514,6 +516,7 @@ func (tr *turnRunner) runModelLoop() {
 				tr.finish(TurnEnd{Status: "failed", Steps: tr.steps, Error: err.Error()})
 				return
 			}
+			continuing = true
 			continue
 		}
 		stop := l.runToolCalls(tr.ctx, a, ss, in, calls, ref, &tr.state)
@@ -597,15 +600,18 @@ func (tr *turnRunner) runModelLoop() {
 			tr.finish(TurnEnd{Status: "blocked", Steps: tr.steps, StopReason: reason, Verification: verification, Error: "缺少验收证据，任务未完成。"})
 			return
 		}
-		more, _ := TurnStopping.Run(tr.d, tr.ctx, a)
-		cont := false
-		for _, m := range more {
-			cont = cont || m
+		if tr.steps < l.cfg.MaxSteps {
+			more, _ := TurnStopping.Run(tr.d, tr.ctx, a)
+			cont := false
+			for _, m := range more {
+				cont = cont || m
+			}
+			if cont {
+				continue
+			}
 		}
-		if !cont {
-			finished = true
-			break
-		}
+		finished = true
+		break
 	}
 	status := "completed"
 	errMsg := ""

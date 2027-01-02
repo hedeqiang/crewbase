@@ -14,11 +14,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +57,7 @@ type Report struct {
 	DurationMs int64  `json:"durationMs"`
 	Skipped    bool   `json:"skipped,omitempty"`
 	SkipReason string `json:"skipReason,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // Check runs diagnostics for targetPath (relative to workspace, or "" for workspace root).
@@ -157,8 +160,11 @@ func runGo(ctx context.Context, ws, startDir, target string, isFile bool) Report
 	}
 
 	start := time.Now()
-	out, _ := runCmd(ctx, modRoot, bin, "vet", pkgArg)
+	out, _, runErr := runCmd(ctx, modRoot, bin, "vet", pkgArg)
 	dur := time.Since(start).Milliseconds()
+	if runErr != nil {
+		return errorReport("go vet", relPath(ws, modRoot), dur, runErr)
+	}
 
 	items := parseGoOutput(out, ws, modRoot)
 	return finalizeReport("go vet", relPath(ws, modRoot), items, dur)
@@ -170,19 +176,32 @@ func runTS(ctx context.Context, ws, startDir, target string, filterToFile bool) 
 		return Report{Skipped: true, SkipReason: "no tsconfig.json found"}
 	}
 	bin := ""
-	localTsc := filepath.Join(tsRoot, "node_modules", ".bin", "tsc")
-	if st, err := os.Stat(localTsc); err == nil && !st.IsDir() {
-		bin = localTsc
-	} else if p, err := exec.LookPath("tsc"); err == nil {
-		bin = p
+	localNames := []string{"tsc"}
+	if runtime.GOOS == "windows" {
+		localNames = []string{"tsc.cmd", "tsc"}
+	}
+	for _, name := range localNames {
+		localTsc := filepath.Join(tsRoot, "node_modules", ".bin", name)
+		if st, err := os.Stat(localTsc); err == nil && !st.IsDir() {
+			bin = localTsc
+			break
+		}
+	}
+	if bin == "" {
+		if p, err := exec.LookPath("tsc"); err == nil {
+			bin = p
+		}
 	}
 	if bin == "" {
 		return Report{Skipped: true, SkipReason: "tsc binary not installed"}
 	}
 
 	start := time.Now()
-	out, _ := runCmd(ctx, tsRoot, bin, "--noEmit", "--pretty", "false")
+	out, _, runErr := runCmd(ctx, tsRoot, bin, "--noEmit", "--pretty", "false")
 	dur := time.Since(start).Milliseconds()
+	if runErr != nil {
+		return errorReport("tsc", relPath(ws, tsRoot), dur, runErr)
+	}
 
 	items := parseTSOutput(out, ws, tsRoot)
 	if filterToFile {
@@ -207,16 +226,22 @@ func runPython(ctx context.Context, ws, startDir, target string, isFile bool) Re
 			workDir = ws
 		}
 		start := time.Now()
-		out, _ := runCmd(ctx, workDir, ruff, "check", "--output-format", "concise", "--no-fix", arg)
+		out, _, runErr := runCmd(ctx, workDir, ruff, "check", "--output-format", "concise", "--no-fix", arg)
 		dur := time.Since(start).Milliseconds()
+		if runErr != nil {
+			return errorReport("ruff", relPath(ws, workDir), dur, runErr)
+		}
 		items := parseColonOutput(out, ws, workDir, "ruff")
 		return finalizeReport("ruff", relPath(ws, workDir), items, dur)
 	}
 	if isFile {
 		if py, err := exec.LookPath("python3"); err == nil {
 			start := time.Now()
-			out, exitCode := runCmd(ctx, ws, py, "-m", "py_compile", target)
+			out, exitCode, runErr := runCmd(ctx, ws, py, "-m", "py_compile", target)
 			dur := time.Since(start).Milliseconds()
+			if runErr != nil {
+				return errorReport("python3 py_compile", relPath(ws, ws), dur, runErr)
+			}
 			var items []Item
 			if exitCode != 0 && strings.TrimSpace(out) != "" {
 				items = parsePyCompileOutput(out, relPath(ws, target))
@@ -237,13 +262,16 @@ func runRust(ctx context.Context, ws, startDir string) Report {
 		return Report{Skipped: true, SkipReason: "cargo binary not installed"}
 	}
 	start := time.Now()
-	out, _ := runCmd(ctx, cargoRoot, bin, "check", "--message-format=short", "--quiet")
+	out, _, runErr := runCmd(ctx, cargoRoot, bin, "check", "--message-format=short", "--quiet")
 	dur := time.Since(start).Milliseconds()
+	if runErr != nil {
+		return errorReport("cargo check", relPath(ws, cargoRoot), dur, runErr)
+	}
 	items := parseColonOutput(out, ws, cargoRoot, "cargo")
 	return finalizeReport("cargo check", relPath(ws, cargoRoot), items, dur)
 }
 
-func runCmd(ctx context.Context, dir, bin string, args ...string) (string, int) {
+func runCmd(ctx context.Context, dir, bin string, args ...string) (string, int, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	var buf cappedBuf
@@ -251,20 +279,36 @@ func runCmd(ctx context.Context, dir, bin string, args ...string) (string, int) 
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		return buf.String(), -1, ctx.Err()
+	}
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		} else {
-			code = -1
+			return buf.String(), -1, err
 		}
 	}
-	return buf.String(), code
+	return buf.String(), code, nil
+}
+
+func errorReport(toolchain, root string, durMs int64, err error) Report {
+	msg := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) {
+		msg = fmt.Sprintf("timed out after %dms", durMs)
+	}
+	return Report{
+		Toolchain:  toolchain,
+		Root:       root,
+		DurationMs: durMs,
+		Error:      msg,
+	}
 }
 
 var (
-	// Matches: path/file.go:12:5: message  OR  path/file.go:12: message
-	colonDiagRe = regexp.MustCompile(`^([^:\s][^:]*):(\d+):(?:(\d+):)?\s*(.+)$`)
+	// Matches: path/file.go:12:5: message  OR  C:\path\file.go:12: message
+	colonDiagRe = regexp.MustCompile(`^((?:[A-Za-z]:)?[^:\s][^:]*):(\d+):(?:(\d+):)?\s*(.+)$`)
 	// Matches: src/foo.ts(12,5): error TS2304: Cannot find name 'x'.
 	tsDiagRe = regexp.MustCompile(`^(.+?)\((\d+),(\d+)\):\s*(error|warning)\s+(.+)$`)
 	// Matches: File "foo.py", line 12
@@ -394,6 +438,9 @@ func FormatSummary(r Report) string {
 	if r.Skipped {
 		return fmt.Sprintf("Diagnostics skipped: %s.", r.SkipReason)
 	}
+	if r.Error != "" {
+		return fmt.Sprintf("Diagnostics error (%s): %s.", r.Toolchain, r.Error)
+	}
 	if r.Total == 0 {
 		return fmt.Sprintf("No diagnostics reported by %s (%dms).", r.Toolchain, r.DurationMs)
 	}
@@ -514,6 +561,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				rep := Check(ctx, call.Workspace, call.String("path"), false)
 				return tools.Result{
 					Content: FormatSummary(rep),
+					IsError: rep.Error != "",
 					Data:    rep,
 				}, nil
 			},

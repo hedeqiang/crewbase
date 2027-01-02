@@ -682,7 +682,7 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 				c.attachmentMsgs = append(c.attachmentMsgs, i)
 			}
 			for j := range m.Attachments {
-				last.Parts = append(last.Parts, llm.Part{Type: llm.PartAttachment, Attachment: &m.Attachments[j]})
+				last.Parts = append(last.Parts, llm.Part{SourceSeq: e.Seq, Type: llm.PartAttachment, Attachment: &m.Attachments[j]})
 			}
 		}
 	case TypeInject:

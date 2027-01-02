@@ -456,11 +456,11 @@ func (l *loop) prepareStepRequest(
 			}
 		}
 	}
+	req.SystemParts = systemParts(secs, section, req.System)
 	storeBound := false
 	if llm.KeepsPrefix(ad, ref.Model) {
 		// what an append-only provider needs to keep its requests'
 		// start as it was (see llm.PrefixKeeper)
-		req.SystemParts = systemParts(secs, section, req.System)
 		base := sessionStore{ss: ss, agent: a.ID()}
 		storeBound = base.hasState()
 		req.Store = &trackingStore{
@@ -472,6 +472,7 @@ func (l *loop) prepareStepRequest(
 	}
 	snapshot := req
 	snapshot.System = publicSystem
+	snapshot.Reminders = nil
 	// The discovery index is part of the plan, not a middleware
 	// addition. Do not record it a second time in sent.json.
 	if section != "" {
@@ -479,11 +480,8 @@ func (l *loop) prepareStepRequest(
 	}
 	reusable := publicSystem == req.System && len(req.NativeTools) == 0 && !storeBound && in.Remote == "" && in.LocalAgent == "" && req.System == JoinSections(secs)
 	l.recordWith(a, ss, snapshot, secs, plannedTools, reusable)
-	// Materialize transient reminders onto the outgoing request's tail message
-	// without mutating System, sent.json, or the persisted session log.
-	if len(req.Reminders) > 0 {
-		req.Messages = llm.ApplyReminders(req.Messages, req.Reminders)
-		req.Reminders = nil
-	}
+	// Keep req.Reminders intact so each adapter serializes transient reminders
+	// in its cache-safe position (GPT-6.2+ turn instructions, Anthropic tail
+	// uncached block, or llm.ApplyReminders for other adapters).
 	return preparedStep{req: req, est: est, win: win}, false, nil
 }

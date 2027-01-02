@@ -153,6 +153,9 @@ func (s *Service) Check(ctx context.Context) State {
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return s.State()
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Kind != items[j].Kind {
 			return order(items[i].Kind) < order(items[j].Kind)
@@ -196,45 +199,50 @@ type UpdateRequest struct {
 
 // Update installs one update and drops it from the list.
 func (s *Service) Update(ctx context.Context, r UpdateRequest) (any, error) {
-	s.busy.Lock()
-	var out any
-	var err error
-	switch r.Kind {
-	case KindPlugin:
-		if m := s.plugins(); m != nil {
-			out, err = m.Update(ctx, r.ID)
-		} else {
-			err = errors.New("plugins are not available")
+	out, err := func() (any, error) {
+		s.busy.Lock()
+		defer s.busy.Unlock()
+		var out any
+		var err error
+		switch r.Kind {
+		case KindPlugin:
+			if m := s.plugins(); m != nil {
+				out, err = m.Update(ctx, r.ID)
+			} else {
+				err = errors.New("plugins are not available")
+			}
+		case KindSkill:
+			if c := s.catalog(); c != nil {
+				out, err = c.UpdateSkill(ctx, r.Agent, r.ID)
+			} else {
+				err = errors.New("skills are not available")
+			}
+		case KindApp:
+			if d := s.docs(); d != nil && r.ID == "open-agent-docs" {
+				out, err = d.UpdateLocal(ctx)
+			} else {
+				err = errors.New("no such app")
+			}
+		default:
+			err = errors.New("kind must be plugin, skill or app")
 		}
-	case KindSkill:
-		if c := s.catalog(); c != nil {
-			out, err = c.UpdateSkill(ctx, r.Agent, r.ID)
-		} else {
-			err = errors.New("skills are not available")
+		if err != nil {
+			return nil, err
 		}
-	case KindApp:
-		if d := s.docs(); d != nil && r.ID == "open-agent-docs" {
-			out, err = d.UpdateLocal(ctx)
-		} else {
-			err = errors.New("no such app")
+		s.mu.Lock()
+		keep := make([]Item, 0, len(s.state.Items))
+		for _, it := range s.state.Items {
+			if it.Kind != r.Kind || it.ID != r.ID || it.Agent != r.Agent {
+				keep = append(keep, it)
+			}
 		}
-	default:
-		err = errors.New("kind must be plugin, skill or app")
-	}
+		s.state.Items = keep
+		s.mu.Unlock()
+		return out, nil
+	}()
 	if err != nil {
-		s.busy.Unlock()
 		return nil, err
 	}
-	s.mu.Lock()
-	keep := make([]Item, 0, len(s.state.Items))
-	for _, it := range s.state.Items {
-		if it.Kind != r.Kind || it.ID != r.ID || it.Agent != r.Agent {
-			keep = append(keep, it)
-		}
-	}
-	s.state.Items = keep
-	s.mu.Unlock()
-	s.busy.Unlock()
 	s.publish()
 	return out, nil
 }

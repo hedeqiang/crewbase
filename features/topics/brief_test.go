@@ -1,6 +1,7 @@
 package topics_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,5 +64,45 @@ func TestBriefFallsBackAndFirstTurnWaits(t *testing.T) {
 	}
 	if !strings.Contains(system, "你是翻译") {
 		t.Fatalf("first turn did not wait for the brief: %q", system)
+	}
+}
+
+func TestBriefWaitPreservesRequestSystemAdditions(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil}, {prompt.Plugin, nil}, {tools.Plugin, nil},
+		{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"m"}}},
+		{agent.Plugin, map[string]any{"root": t.TempDir(), "defaultModels": []string{"m/default"}}},
+		{agentloop.Plugin, nil}, {topics.BriefPlugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate an earlier Request middleware or plan/SSH addition on req.System.
+	agentloop.Request.Use(h.Root(), func(ctx context.Context, x agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {
+		x.Request.System += "\n\nACTIVE SSH WORKSPACE: host \"prod\", root \"/srv/app\""
+		return next(ctx, x)
+	})
+	ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("m")
+	var system string
+	ad.(*mock.Adapter).Script = func(req llm.Request) (llm.Response, error) {
+		if strings.Contains(req.System, "working instructions of an AI agent") {
+			time.Sleep(150 * time.Millisecond)
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "你是运维专家：保障生产稳定。"), StopReason: "end"}, nil
+		}
+		system = req.System
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "ok"), StopReason: "end"}, nil
+	}
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Create(agent.Spec{Name: "运维专家"})
+	time.Sleep(30 * time.Millisecond)
+	_, _ = a.Enqueue(agent.Input{Text: "check"})
+	agentloop.WaitIdle(a, 5*time.Second)
+	if !strings.Contains(system, "你是运维专家") || !strings.Contains(system, `ACTIVE SSH WORKSPACE: host "prod"`) {
+		t.Fatalf("brief wait must keep both brief and request system overrides: %q", system)
 	}
 }

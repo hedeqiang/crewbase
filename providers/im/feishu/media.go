@@ -60,9 +60,20 @@ func (t *Transport) SendAttachment(ctx context.Context, chat, replyTo string, at
 	}
 	data := att.Data
 	if len(data) == 0 && att.Path != "" {
-		b, err := os.ReadFile(att.Path)
+		f, err := os.Open(att.Path)
 		if err != nil {
 			return im.Ref{}, fmt.Errorf("feishu read attachment: %w", err)
+		}
+		defer f.Close()
+		if fi, err := f.Stat(); err == nil && fi.Size() > maxFeishuResourceBytes {
+			return im.Ref{}, fmt.Errorf("feishu: attachment exceeds %d MiB limit", maxFeishuResourceBytes>>20)
+		}
+		b, err := io.ReadAll(io.LimitReader(f, maxFeishuResourceBytes+1))
+		if err != nil {
+			return im.Ref{}, fmt.Errorf("feishu read attachment: %w", err)
+		}
+		if len(b) > maxFeishuResourceBytes {
+			return im.Ref{}, fmt.Errorf("feishu: attachment exceeds %d MiB limit", maxFeishuResourceBytes>>20)
 		}
 		data = b
 	}
@@ -241,6 +252,9 @@ func (a sdkAPI) UploadImage(ctx context.Context, data []byte) (string, error) {
 		}
 		return "", a.fail("upload image", err, 0, "")
 	}
+	if resp.Data == nil || str(resp.Data.ImageKey) == "" {
+		return "", errors.New("feishu upload image: empty image_key")
+	}
 	return str(resp.Data.ImageKey), nil
 }
 
@@ -257,6 +271,9 @@ func (a sdkAPI) UploadFile(ctx context.Context, fileType, fileName string, data 
 			return "", a.fail("upload file", err, resp.Code, resp.Msg)
 		}
 		return "", a.fail("upload file", err, 0, "")
+	}
+	if resp.Data == nil || str(resp.Data.FileKey) == "" {
+		return "", errors.New("feishu upload file: empty file_key")
 	}
 	return str(resp.Data.FileKey), nil
 }

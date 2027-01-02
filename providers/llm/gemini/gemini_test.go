@@ -324,3 +324,71 @@ func TestAttachmentInlineData(t *testing.T) {
 		t.Fatalf("parts %+v", ps)
 	}
 }
+
+func TestPartialOutputSafetyAndMalformedFunctionCall(t *testing.T) {
+	t.Run("partial_safety_refusal", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sse(w, `{"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"SAFETY"}]}`)
+		}))
+		defer srv.Close()
+		resp, err := newAdapter(srv.URL).Stream(context.Background(), llm.Request{Model: "gemini-2.5-pro", Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "hi")}}, func(llm.Chunk) error { return nil })
+		if err != nil || resp.StopReason != llm.StopRefusal {
+			t.Fatalf("want StopRefusal for partial safety block, got resp=%+v err=%v", resp, err)
+		}
+	})
+	t.Run("partial_malformed_function_call", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sse(w, `{"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"MALFORMED_FUNCTION_CALL"}]}`)
+		}))
+		defer srv.Close()
+		_, err := newAdapter(srv.URL).Stream(context.Background(), llm.Request{Model: "gemini-2.5-pro", Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "hi")}}, func(llm.Chunk) error { return nil })
+		if llm.KindOf(err) != llm.ErrBadRequest {
+			t.Fatalf("want ErrBadRequest for MALFORMED_FUNCTION_CALL even after partial text, got %v", err)
+		}
+	})
+}
+
+func TestAcceptsFileDoesNotMakeNetworkCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected network call during AcceptsFile: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	a := newAdapter(srv.URL)
+	if !a.AcceptsFile("gemini-2.5-pro", "image/png") || !a.AcceptsFile("gemini-2.5-pro", "application/pdf") {
+		t.Fatal("expected gemini model to accept image and pdf via heuristic without network call")
+	}
+}
+
+func TestStreamAppliesReminders(t *testing.T) {
+	var body struct {
+		Contents []struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sse(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+	}))
+	defer srv.Close()
+	req := llm.Request{
+		Model:     "gemini-2.5-pro",
+		Messages:  []llm.Message{llm.TextMessage(llm.RoleUser, "hello")},
+		Reminders: []string{"Task board: #1 open"},
+	}
+	if _, err := newAdapter(srv.URL).Stream(context.Background(), req, func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, c := range body.Contents {
+		for _, p := range c.Parts {
+			texts = append(texts, p.Text)
+		}
+	}
+	joined := strings.Join(texts, "\n")
+	if !strings.Contains(joined, "Task board: #1 open") || !strings.Contains(joined, "<system-reminder>") {
+		t.Fatalf("gemini request missing reminder: %v", texts)
+	}
+}

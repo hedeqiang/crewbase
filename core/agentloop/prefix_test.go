@@ -62,14 +62,14 @@ func TestPrefixKeeperGetsStoreAndParts(t *testing.T) {
 		t.Fatalf("not kept with the session: %v", err)
 	}
 
-	// the default mock: nothing extra
+	// the default mock: gets SystemParts for prompt-cache splitting, but no Store
 	b, _ := e.agents.Create(agent.Spec{Name: "Plain", Models: []llm.ModelRef{{Provider: "codex", Model: "default"}}})
 	send(t, b, "hello")
 	agentloop.WaitIdle(b, 5*time.Second)
 	cm, _ := e.llms.Get("codex")
 	rs := cm.(*mock.Adapter).Requests()
-	if r := rs[len(rs)-1]; r.Store != nil || r.SystemParts != nil {
-		t.Fatal("a provider that does not keep the prefix got the store")
+	if r := rs[len(rs)-1]; r.Store != nil || len(r.SystemParts) == 0 {
+		t.Fatalf("plain provider: store=%v parts=%d", r.Store, len(r.SystemParts))
 	}
 }
 
@@ -143,7 +143,7 @@ func TestRequestRemindersInjectedWithoutPollutingSystemOrLog(t *testing.T) {
 		t.Fatalf("reminder polluted req.System: %s", req.System)
 	}
 	if len(req.Reminders) != 0 {
-		t.Fatalf("Reminders should be materialized and cleared before adapter send: %v", req.Reminders)
+		t.Fatalf("mock adapter should apply and clear Reminders: %v", req.Reminders)
 	}
 	lastMsg := req.Messages[len(req.Messages)-1]
 	if !strings.Contains(lastMsg.Text(), "<system-reminder>\nTaskboard: 1 open task\n</system-reminder>") {
@@ -165,4 +165,52 @@ func TestRequestRemindersInjectedWithoutPollutingSystemOrLog(t *testing.T) {
 		t.Fatalf("reminder leaked into sent snapshot: %+v", rec.Messages)
 	}
 	_ = session.TypeUserMessage
+}
+
+type rawReminderAdapter struct {
+	id  string
+	got []llm.Request
+}
+
+func (a *rawReminderAdapter) ID() string   { return a.id }
+func (a *rawReminderAdapter) Kind() string { return "api" }
+func (a *rawReminderAdapter) Models(context.Context) ([]llm.ModelInfo, error) {
+	return []llm.ModelInfo{{ID: "default", Provider: a.id, ContextWindow: 200000, Capabilities: []string{"tools"}, Enabled: true}}, nil
+}
+func (a *rawReminderAdapter) Stream(_ context.Context, req llm.Request, _ func(llm.Chunk) error) (llm.Response, error) {
+	a.got = append(a.got, req)
+	return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "ok"), StopReason: "end"}, nil
+}
+
+func TestAgentLoopPassesRawRemindersToAdapter(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, t.TempDir())
+	raw := &rawReminderAdapter{id: "raw-rem"}
+	if err := e.llms.Register(e.h.Root(), raw); err != nil {
+		t.Fatal(err)
+	}
+	agentloop.Request.Use(e.h.Root(), func(ctx context.Context, args agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {
+		args.Request.Reminders = append(args.Request.Reminders, "dynamic reminder payload")
+		return next(ctx, args)
+	})
+	a, err := e.agents.Create(agent.Spec{Name: "RawRem", Models: []llm.ModelRef{{Provider: "raw-rem", Model: "default"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, a, "ping")
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("timed out")
+	}
+	if len(raw.got) != 1 {
+		t.Fatalf("got %d requests", len(raw.got))
+	}
+	req := raw.got[0]
+	if got := llm.FormatReminders(req.Reminders); !strings.Contains(got, "dynamic reminder payload") {
+		t.Fatalf("adapter did not receive req.Reminders: %v", req.Reminders)
+	}
+	for _, m := range req.Messages {
+		if strings.Contains(m.Text(), "dynamic reminder payload") || strings.Contains(m.Text(), "<system-reminder>") {
+			t.Fatalf("agentloop mutated req.Messages before adapter: %+v", m)
+		}
+	}
 }

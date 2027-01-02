@@ -724,3 +724,77 @@ func TestValidateEnumUncomparableTypesAndMCPCombinators(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateParamsTrack2EdgeCases(t *testing.T) {
+	h, reg, ss := setup(t)
+
+	// 1. Call.Decode handles whitespace-only and null arguments identically to validateParams.
+	var dst struct{ X string }
+	if err := (tools.Call{Args: []byte("   \t\n ")}).Decode(&dst); err != nil {
+		t.Fatalf("whitespace Call.Decode failed: %v", err)
+	}
+	if err := (tools.Call{Args: []byte(" null ")}).Decode(&dst); err != nil {
+		t.Fatalf("null Call.Decode failed: %v", err)
+	}
+
+	// 2. UseNumber exact integer/enum checks, null enum/const, anyOf non-null type checking.
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "strict_types",
+		Params: tools.Schema(map[string]any{
+			"big_int":     tools.Prop("integer", "big integer"),
+			"big_enum":    map[string]any{"type": "integer", "enum": []int64{9007199254740992}},
+			"flag_enum":   map[string]any{"type": "boolean", "enum": []bool{true}},
+			"null_enum":   map[string]any{"enum": []any{nil, "auto"}},
+			"null_const":  map[string]any{"const": nil},
+			"nullable_id": map[string]any{"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "null"}}},
+		}, "null_enum", "null_const"),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("ok"), nil },
+	})
+	runRaw := func(name, raw string) tools.Execution {
+		return reg.Run(t.Context(), h.Root(), tools.Call{ID: "c", Name: name, Agent: "a", Session: ss, Args: []byte(raw)})
+	}
+	// Valid null for enum:[null,"auto"] and const:null, and valid string for anyOf.
+	if exe := runRaw("strict_types", `{"null_enum":null,"null_const":null,"nullable_id":"abc","big_enum":9007199254740992,"flag_enum":true}`); exe.Result.IsError {
+		t.Fatalf("valid payload rejected: %+v", exe.Result)
+	}
+	// Large fractional number must NOT pass "integer" via float64 rounding.
+	if exe := runRaw("strict_types", `{"null_enum":null,"null_const":null,"big_int":10000000000000000.5}`); !exe.Result.IsError {
+		t.Fatalf("large fractional value should fail integer check: %+v", exe.Result)
+	}
+	// Large 64-bit integer must NOT collide with neighbor in enum.
+	if exe := runRaw("strict_types", `{"null_enum":null,"null_const":null,"big_enum":9007199254740993}`); !exe.Result.IsError {
+		t.Fatalf("adjacent 64-bit int should not match enum: %+v", exe.Result)
+	}
+	// Non-null wrong type on anyOf:[string,null] must be rejected.
+	if exe := runRaw("strict_types", `{"null_enum":null,"null_const":null,"nullable_id":123}`); !exe.Result.IsError {
+		t.Fatalf("integer should fail anyOf[string,null]: %+v", exe.Result)
+	}
+
+	// 3. SSH bash validates against sshBashParams() (rejects background/secrets/fractional timeout_seconds).
+	h.Root().MustProvide(tools.SSHKey, sshStub{})
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "bash",
+		Params: tools.Schema(map[string]any{
+			"command":         tools.Prop("string", "cmd"),
+			"background":      tools.Prop("boolean", "bg"),
+			"secrets":         map[string]any{"type": "array"},
+			"timeout_seconds": tools.Prop("number", "timeout"),
+		}, "command"),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("local"), nil },
+	})
+	runSSH := func(raw string) tools.Execution {
+		return reg.Run(t.Context(), h.Root(), tools.Call{ID: "c", Name: "bash", Agent: "a", Session: ss, Remote: "live", Mode: "host", Args: []byte(raw)})
+	}
+	if exe := runSSH(`{"command":"ls","timeout_seconds":10}`); exe.Result.IsError || exe.Result.Content != "remote" {
+		t.Fatalf("valid SSH bash call failed: %+v", exe.Result)
+	}
+	for _, bad := range []string{
+		`{"command":"ls","background":true}`,
+		`{"command":"ls","secrets":["x"]}`,
+		`{"command":"ls","timeout_seconds":1.5}`,
+	} {
+		if exe := runSSH(bad); !exe.Result.IsError {
+			t.Fatalf("SSH bash should reject %s, got %+v", bad, exe.Result)
+		}
+	}
+}

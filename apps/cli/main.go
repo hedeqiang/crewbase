@@ -162,7 +162,14 @@ func call(method, path string, body, out any) error {
 			Error struct{ Message string } `json:"error"`
 		}
 		_ = json.Unmarshal(b, &e)
-		return errors.New(e.Error.Message)
+		msg := strings.TrimSpace(e.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(string(b))
+		}
+		if msg == "" {
+			msg = resp.Status
+		}
+		return errors.New(msg)
 	}
 	if out != nil {
 		return json.Unmarshal(b, out)
@@ -177,7 +184,7 @@ func plugins(args []string) error {
 	var out struct {
 		Plugins []kernel.PluginInfo `json:"plugins"`
 	}
-	if err := call("GET", "/api/plugins?state="+*state, nil, &out); err != nil {
+	if err := call("GET", "/api/plugins?state="+url.QueryEscape(*state), nil, &out); err != nil {
 		return err
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -267,7 +274,7 @@ func chat(args []string) error {
 	var in struct {
 		ID string `json:"id"`
 	}
-	if err := call("POST", "/api/agents/"+id+"/messages", map[string]any{"text": text}, &in); err != nil {
+	if err := call("POST", "/api/agents/"+url.PathEscape(id)+"/messages", map[string]any{"text": text}, &in); err != nil {
 		return err
 	}
 	sc := bufio.NewScanner(resp.Body)
@@ -354,7 +361,10 @@ func chat(args []string) error {
 			}
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return errors.New("event stream closed before turn completed")
 }
 
 func approvals() error {
@@ -446,9 +456,18 @@ type installedPlugin struct {
 func splitFlags(fs *flag.FlagSet, args []string) []string {
 	var pos []string
 	for len(args) > 0 {
-		if strings.HasPrefix(args[0], "-") {
-			fs.Parse(args)
+		if args[0] == "--" {
+			pos = append(pos, args[1:]...)
+			break
+		}
+		if len(args[0]) > 1 && strings.HasPrefix(args[0], "-") {
+			before := len(args)
+			_ = fs.Parse(args)
 			args = fs.Args()
+			if len(args) == before {
+				pos = append(pos, args[0])
+				args = args[1:]
+			}
 			continue
 		}
 		pos = append(pos, args[0])
@@ -608,9 +627,9 @@ func pluginCmd(args []string) error {
 		if !*yes && !confirm("Approve these permissions?") {
 			return errors.New("not approved")
 		}
-		url := "/api/plugins/" + p.Name + "/approve"
+		endpoint := "/api/plugins/" + url.PathEscape(p.Name) + "/approve"
 		p = installedPlugin{}
-		if err := call("POST", url, map[string]any{"trustFutureVersions": *trust}, &p); err != nil {
+		if err := call("POST", endpoint, map[string]any{"trustFutureVersions": *trust}, &p); err != nil {
 			return err
 		}
 		printPlugin(p)
@@ -656,7 +675,7 @@ func pluginCmd(args []string) error {
 			return fmt.Errorf("usage: crew plugin %s <name>", sub)
 		}
 		var p installedPlugin
-		if err := call("POST", "/api/plugins/"+args[0]+"/"+sub, nil, &p); err != nil {
+		if err := call("POST", "/api/plugins/"+url.PathEscape(args[0])+"/"+sub, nil, &p); err != nil {
 			return err
 		}
 		printPlugin(p)
@@ -665,7 +684,7 @@ func pluginCmd(args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: crew plugin remove <name>")
 		}
-		return call("DELETE", "/api/plugins/"+args[0], nil, nil)
+		return call("DELETE", "/api/plugins/"+url.PathEscape(args[0]), nil, nil)
 	}
 	return fmt.Errorf("unknown plugin command %q", sub)
 }

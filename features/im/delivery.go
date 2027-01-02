@@ -1,19 +1,20 @@
 package im
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -481,7 +482,7 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		if err != nil || sha256.Sum256(data) != f.Hash {
 			return errors.New("IM file missing or changed")
 		}
-		if isTextAttachmentMime(f.Mime) && utf8.Valid(data) {
+		if isTextAttachment(f.Mime, f.Name, data) {
 			if scrubbed := g.scrubOutboundKnown(string(data)); scrubbed != string(data) {
 				data = []byte(scrubbed)
 			}
@@ -513,6 +514,35 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		g.react(j.ReplyTo, ReactionDone)
 	}
 	return nil
+}
+
+func isTextAttachment(mime, name string, data []byte) bool {
+	if isTextAttachmentMime(mime) {
+		return true
+	}
+	norm := strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	if norm != "" && norm != "application/octet-stream" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(name))
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".txt", ".md", ".log", ".env", ".csv", ".tsv", ".json", ".jsonl",
+		".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".xml", ".html", ".htm",
+		".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".go", ".sh", ".bash", ".zsh",
+		".sql", ".rb", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".properties":
+		return true
+	}
+	if len(data) == 0 {
+		return false
+	}
+	sample := data[:min(len(data), 4096)]
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return false
+	}
+	return strings.HasPrefix(http.DetectContentType(sample), "text/")
 }
 
 func isTextAttachmentMime(mime string) bool {

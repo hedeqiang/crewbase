@@ -14,7 +14,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"math/big"
 	"reflect"
 	"slices"
 	"sort"
@@ -90,10 +92,11 @@ type Call struct {
 
 // Decode unmarshals args into v.
 func (c Call) Decode(v any) error {
-	if len(c.Args) == 0 {
+	trimmed := bytes.TrimSpace(c.Args)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
-	return json.Unmarshal(c.Args, v)
+	return json.Unmarshal(trimmed, v)
 }
 
 // String returns a string argument.
@@ -741,7 +744,13 @@ func validateParams(params map[string]any, args json.RawMessage) error {
 		trimmed = []byte("{}")
 	}
 	var m map[string]any
-	if err := json.Unmarshal(trimmed, &m); err != nil || m == nil {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return fmt.Errorf("arguments must be a JSON object")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		return fmt.Errorf("arguments must be a JSON object")
 	}
 	if len(params) == 0 {
@@ -814,12 +823,24 @@ func validateParams(params map[string]any, args json.RawMessage) error {
 			continue
 		}
 		// Optional parameters sent as null are tolerated (matches Go json.Unmarshal zero-value behavior),
-		// as are required parameters whose schema explicitly allows null (including anyOf/oneOf).
+		// as are required parameters whose schema explicitly allows null (including anyOf/oneOf/enum/const).
 		if val == nil && (!reqSet[k] || schemaAllowsNull(prop)) {
 			continue
 		}
-		if types := schemaTypes(prop["type"]); len(types) > 0 && !matchesAnyType(val, types) {
-			return fmt.Errorf("parameter %q must be %s, got %s", k, strings.Join(types, " or "), jsonTypeName(val))
+		if types := schemaTypes(prop["type"]); len(types) > 0 {
+			if !matchesAnyType(val, types) {
+				return fmt.Errorf("parameter %q must be %s, got %s", k, strings.Join(types, " or "), jsonTypeName(val))
+			}
+		} else if branches := schemaUnionBranches(prop); len(branches) > 0 {
+			if !matchesAnyBranch(val, branches) {
+				if want := branchTypes(branches); len(want) > 0 {
+					return fmt.Errorf("parameter %q must be %s, got %s", k, strings.Join(want, " or "), jsonTypeName(val))
+				}
+				return fmt.Errorf("parameter %q does not match allowed schema, got %s", k, jsonTypeName(val))
+			}
+		}
+		if c, hasConst := prop["const"]; hasConst && !matchesEnum(val, []any{c}) {
+			return fmt.Errorf("%s must be %q (got %q)", k, fmt.Sprint(c), fmt.Sprint(val))
 		}
 		if allowed, hasEnum := schemaEnum(prop["enum"]); hasEnum && !matchesEnum(val, allowed) {
 			disp := make([]string, len(allowed))
@@ -893,21 +914,101 @@ func schemaAllowsNull(prop map[string]any) bool {
 	if slices.Contains(schemaTypes(prop["type"]), "null") {
 		return true
 	}
+	if c, exists := prop["const"]; exists && c == nil {
+		return true
+	}
+	if allowed, ok := schemaEnum(prop["enum"]); ok {
+		for _, v := range allowed {
+			if v == nil {
+				return true
+			}
+		}
+	}
+	for _, sub := range schemaUnionBranches(prop) {
+		if schemaAllowsNull(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaUnionBranches(prop map[string]any) []map[string]any {
+	var out []map[string]any
 	for _, key := range []string{"anyOf", "oneOf"} {
 		switch branches := prop[key].(type) {
 		case []any:
 			for _, b := range branches {
-				if sub, ok := b.(map[string]any); ok && schemaAllowsNull(sub) {
-					return true
+				if sub, ok := b.(map[string]any); ok {
+					out = append(out, sub)
 				}
 			}
 		case []map[string]any:
-			for _, sub := range branches {
-				if schemaAllowsNull(sub) {
-					return true
-				}
+			out = append(out, branches...)
+		}
+	}
+	return out
+}
+
+func matchesSchemaBranch(val any, sub map[string]any) bool {
+	if c, exists := sub["const"]; exists {
+		return matchesEnum(val, []any{c})
+	}
+	if types := schemaTypes(sub["type"]); len(types) > 0 && !matchesAnyType(val, types) {
+		return false
+	}
+	if allowed, hasEnum := schemaEnum(sub["enum"]); hasEnum && !matchesEnum(val, allowed) {
+		return false
+	}
+	if nested := schemaUnionBranches(sub); len(nested) > 0 {
+		return matchesAnyBranch(val, nested)
+	}
+	return true
+}
+
+func matchesAnyBranch(val any, branches []map[string]any) bool {
+	for _, sub := range branches {
+		if matchesSchemaBranch(val, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func branchTypes(branches []map[string]any) []string {
+	var out []string
+	for _, sub := range branches {
+		for _, t := range schemaTypes(sub["type"]) {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
 			}
 		}
+	}
+	return out
+}
+
+func isNumberValue(val any) bool {
+	switch n := val.(type) {
+	case json.Number:
+		_, ok := new(big.Rat).SetString(string(n))
+		return ok
+	case float64:
+		return !math.IsNaN(n) && !math.IsInf(n, 0)
+	}
+	return false
+}
+
+func isIntegerValue(val any) bool {
+	switch n := val.(type) {
+	case json.Number:
+		if _, err := n.Int64(); err == nil {
+			return true
+		}
+		if r, ok := new(big.Rat).SetString(string(n)); ok {
+			return r.IsInt()
+		}
+		return false
+	case float64:
+		return !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n
 	}
 	return false
 }
@@ -924,11 +1025,11 @@ func matchesAnyType(val any, types []string) bool {
 				return true
 			}
 		case "number":
-			if f, ok := val.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			if isNumberValue(val) {
 				return true
 			}
 		case "integer":
-			if f, ok := val.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f {
+			if isIntegerValue(val) {
 				return true
 			}
 		case "array":
@@ -958,6 +1059,11 @@ func jsonTypeName(val any) string {
 		return "string"
 	case bool:
 		return "boolean"
+	case json.Number:
+		if isIntegerValue(v) {
+			return "integer"
+		}
+		return "number"
 	case float64:
 		if math.Trunc(v) == v {
 			return "integer"
@@ -983,6 +1089,42 @@ func schemaEnum(raw any) ([]any, bool) {
 			out[i] = s
 		}
 		return out, true
+	case []int:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]any, len(xs))
+		for i, v := range xs {
+			out[i] = v
+		}
+		return out, true
+	case []int64:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]any, len(xs))
+		for i, v := range xs {
+			out[i] = v
+		}
+		return out, true
+	case []float64:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]any, len(xs))
+		for i, v := range xs {
+			out[i] = v
+		}
+		return out, true
+	case []bool:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]any, len(xs))
+		for i, v := range xs {
+			out[i] = v
+		}
+		return out, true
 	case []any:
 		if len(xs) == 0 {
 			return nil, false
@@ -993,10 +1135,14 @@ func schemaEnum(raw any) ([]any, bool) {
 }
 
 func matchesEnum(val any, allowed []any) bool {
+	vr, valNum := asRat(val)
 	for _, a := range allowed {
-		if vf, ok := asFloat(val); ok {
-			if af, ok := asFloat(a); ok && vf == af {
-				return true
+		if valNum {
+			if ar, ok := asRat(a); ok {
+				if vr.Cmp(ar) == 0 {
+					return true
+				}
+				continue
 			}
 		}
 		if reflect.DeepEqual(val, a) {
@@ -1006,20 +1152,31 @@ func matchesEnum(val any, allowed []any) bool {
 	return false
 }
 
-func asFloat(v any) (float64, bool) {
+func asRat(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
+	case json.Number:
+		return new(big.Rat).SetString(string(n))
 	case float64:
-		return n, true
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, false
+		}
+		return new(big.Rat).SetFloat64(n), true
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, false
+		}
+		return new(big.Rat).SetFloat64(f), true
 	case int:
-		return float64(n), true
+		return big.NewRat(int64(n), 1), true
 	case int64:
-		return float64(n), true
+		return big.NewRat(n, 1), true
 	case int32:
-		return float64(n), true
+		return big.NewRat(int64(n), 1), true
+	case uint64:
+		return new(big.Rat).SetInt(new(big.Int).SetUint64(n)), true
 	}
-	return 0, false
+	return nil, false
 }
 
 // Plugin provides the `tools` service. Config: {"requirePolicy": "rules"}

@@ -222,6 +222,11 @@ func scrubSecrets(text string, secrets []string) string {
 	for _, sec := range secrets {
 		if len(sec) >= 4 {
 			out = strings.ReplaceAll(out, sec, "[REDACTED]")
+			if escaped, err := json.Marshal(sec); err == nil && len(escaped) >= 2 {
+				if inner := string(escaped[1 : len(escaped)-1]); inner != "" && inner != sec {
+					out = strings.ReplaceAll(out, inner, "[REDACTED]")
+				}
+			}
 		}
 	}
 	return out
