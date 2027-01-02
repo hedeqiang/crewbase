@@ -6,8 +6,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+)
+
+const (
+	builtinPopupInitialTitle = "登录"
+	pendingPopupTTL          = 10 * time.Second
 )
 
 // dangerousDownloadExts are blocked automatically on untrusted pages.
@@ -23,6 +29,40 @@ type popupCtx struct {
 	agentID       string
 	sess          *mygo.Session
 	userInitiated bool
+	createdAt     time.Time
+}
+
+func (b *builtinBrowser) prunePendingPopupsLocked(now time.Time) {
+	if len(b.pendingPopups) == 0 {
+		return
+	}
+	kept := b.pendingPopups[:0]
+	for _, p := range b.pendingPopups {
+		if now.Sub(p.createdAt) <= pendingPopupTTL {
+			kept = append(kept, p)
+		}
+	}
+	b.pendingPopups = kept
+}
+
+func (b *builtinBrowser) isPendingPopupWindow(w *mygo.Window) bool {
+	if w == nil {
+		return false
+	}
+	if b.s != nil && w == b.s.window() {
+		return false
+	}
+	pg := w.Page()
+	if pg == nil {
+		return false
+	}
+	if w.Title() != builtinPopupInitialTitle {
+		return false
+	}
+	if ua := pg.UserAgent(); ua != "" && ua != builtinBrowserUserAgent() {
+		return false
+	}
+	return true
 }
 
 // builtinBrowserUserAgent returns a standard desktop browser User-Agent so
@@ -52,16 +92,19 @@ func (b *builtinBrowser) makeWindowOpenHandler(owner, agentID string, sess *mygo
 			b.noteWebViewBlockedAuth(req.URL)
 			w := clampPopupDim(req.Width, 480, 960, 540)
 			h := clampPopupDim(req.Height, 540, 860, 680)
+			now := time.Now()
 			b.mu.Lock()
+			b.prunePendingPopupsLocked(now)
 			b.pendingPopups = append(b.pendingPopups, &popupCtx{
 				owner:         owner,
 				agentID:       agentID,
 				sess:          sess,
 				userInitiated: req.UserInitiated,
+				createdAt:     now,
 			})
 			b.mu.Unlock()
 			return &mygo.WindowOptions{
-				Title:  "登录",
+				Title:  builtinPopupInitialTitle,
 				Width:  w,
 				Height: h,
 				Page: mygo.PageOptions{
@@ -82,7 +125,12 @@ func (b *builtinBrowser) makeWindowOpenHandler(owner, agentID string, sess *mygo
 }
 
 func (b *builtinBrowser) handleWindowCreated(w *mygo.Window) {
+	if !b.isPendingPopupWindow(w) {
+		return
+	}
+	now := time.Now()
 	b.mu.Lock()
+	b.prunePendingPopupsLocked(now)
 	if len(b.pendingPopups) == 0 {
 		b.mu.Unlock()
 		return

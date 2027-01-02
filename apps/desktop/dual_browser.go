@@ -271,12 +271,14 @@ func (d *dualBrowser) HandoffToChrome(ctx context.Context, agentID, by, rawURL s
 		return nil
 	}
 
+	// Launch Chrome BEFORE persisting the engine preference so a launch failure
+	// never leaves the user stuck on a broken engine setting.
+	if err := ch.OpenWindowAt(ctx, agentID, by, u); err != nil {
+		return err
+	}
 	// Switch engine preference to Chrome so subsequent agent calls (browser_snapshot,
 	// browser_act_batch, Handback) target the signed-in Chrome session.
 	if err := d.SetEngine("chrome"); err != nil {
-		return err
-	}
-	if err := ch.OpenWindowAt(ctx, agentID, by, u); err != nil {
 		return err
 	}
 	// Transfer any waiting browser_request_takeover BEFORE releasing builtin ctl

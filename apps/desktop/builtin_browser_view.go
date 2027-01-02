@@ -33,7 +33,7 @@ func (b *builtinBrowser) workspaceView(appPane func()) {
 		LimitsFunc(func(room float32) ui.SplitLimits {
 			// A tiled window or a scaled desktop can give the content less
 			// than the requested minimum. Keep the browser toolbar reachable.
-			return ui.SplitLimits{FirstMin: min(minAppPaneWidth, room-1-minBrowserWidth), SecondMin: minBrowserWidth}
+			return ui.SplitLimits{FirstMin: max(0, min(minAppPaneWidth, room-1-minBrowserWidth)), SecondMin: minBrowserWidth}
 		}).
 		Reset(defaultBrowserWidth).
 		Collapsed(func() bool { return !b.panelOpen.Get() }).
@@ -91,7 +91,7 @@ func (b *builtinBrowser) tabStripView() {
 			ui.Spacer().DragWindow()
 		})
 		ghostIconButton(icoPanelClose, 15, "收起内置浏览器", func() {
-			b.panelOpen.Set(false)
+			b.setPanelOpenOnUI(false)
 		})
 	})
 }
@@ -137,7 +137,7 @@ func (b *builtinBrowser) tabItemView(tab *builtinTab, isAct func() bool) {
 				ui.Spinner().Style(style.Width(12), style.Height(12))
 			} else if tab.owner == "agent" {
 				dotColor := func() style.Color {
-					switch b.bannerMode.Get() {
+					switch tab.mode.Get() {
 					case "takeover":
 						return cbOk
 					case "waiting":
