@@ -116,3 +116,15 @@ func TestESRequestTimeout(t *testing.T) {
 		t.Fatalf("request not bounded by conn.Timeout: %v", d)
 	}
 }
+
+// B-48: IPv6 ES hosts must be bracketed with net.JoinHostPort.
+func TestESBaseURLIPv6(t *testing.T) {
+	got, err := esBaseURL(DataSourceConfig{Host: "::1", Port: 9200})
+	if err != nil || got != "http://[::1]:9200" {
+		t.Fatalf("esBaseURL(::1) = %q, %v", got, err)
+	}
+	got2, err := esBaseURL(DataSourceConfig{Host: "[::1]", Port: 9201, TLSMode: "require"})
+	if err != nil || got2 != "https://[::1]:9201" {
+		t.Fatalf("esBaseURL([::1]) = %q, %v", got2, err)
+	}
+}

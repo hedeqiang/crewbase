@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/internal/netproxy"
 	"github.com/pierrec/lz4/v4"
 )
 
@@ -123,5 +125,17 @@ func TestSLSSDKListTotalAndPermissions(t *testing.T) {
 		if got.Issue != issue || len(got.Names) != 0 {
 			t.Errorf("%s: %+v", code, got)
 		}
+	}
+}
+
+// B-48: SLS HTTP transport must route proxies through netproxy.Func.
+func TestSLSClientUsesNetproxyFunc(t *testing.T) {
+	c, err := newSLSClientAt(t.Context(), slsTestConn("https://cn-hangzhou.log.aliyuncs.com"), "https://cn-hangzhou.log.aliyuncs.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	if reflect.ValueOf(c.transport.Proxy).Pointer() != reflect.ValueOf(netproxy.Func).Pointer() {
+		t.Fatal("slsClient transport.Proxy must use netproxy.Func")
 	}
 }

@@ -434,4 +434,29 @@ func TestLegacyMaskSettingsDoNotChangeValuesOrAccess(t *testing.T) {
 			t.Fatalf("%q unexpectedly allowed for %q", tc.sql, tc.agent)
 		}
 	}
+
+	// B-27: Truncated SQL scan followed by EXPLAIN closes rows before running EXPLAIN.
+	dbPath := filepath.Join(t.TempDir(), "explain.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.Exec(`CREATE TABLE nums (id INTEGER PRIMARY KEY); INSERT INTO nums VALUES (1),(2),(3);`); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	rawDB.Close()
+	ds2, err := reloaded.Create(SaveRequest{DataSourceConfig: DataSourceConfig{
+		Name: "SQLite Explain", Driver: DriverSQLite, Database: dbPath, MaxRows: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := reloaded.ExecuteQuery(t.Context(), ds2.ID, QueryRequest{Query: "SELECT id FROM nums ORDER BY id", Limit: 1, Explain: true}, "agent:a", "", "", "")
+	if err != nil {
+		t.Fatalf("truncated query + EXPLAIN failed: %v", err)
+	}
+	if !res2.Truncated || res2.RowCount != 1 || res2.Explain == "" {
+		t.Fatalf("expected truncated=true, rowCount=1 and non-empty Explain, got %+v", res2)
+	}
 }

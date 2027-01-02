@@ -219,7 +219,9 @@ func buildClickHouseOptions(conn ResolvedConn) (*clickhouse.Options, string, err
 // else currentDatabase() on the server).
 func chDatabasePredicate(conn ResolvedConn) string {
 	if opts, _, err := buildClickHouseOptions(conn); err == nil && opts.Auth.Database != "" {
-		return fmt.Sprintf("database = '%s'", strings.ReplaceAll(opts.Auth.Database, "'", "''"))
+		escaped := strings.ReplaceAll(opts.Auth.Database, `\`, `\\`)
+		escaped = strings.ReplaceAll(escaped, `'`, `\'`)
+		return fmt.Sprintf("database = '%s'", escaped)
 	}
 	return "database = currentDatabase()"
 }
@@ -499,6 +501,35 @@ func normalizeClickHouseValue(v any, dbType string) any {
 		return nil
 	}
 	upType := strings.ToUpper(dbType)
+	// Handle pointers (including typed-nil pointers from nested Nullable(...)
+	// elements) BEFORE matching fmt.Stringer so calling a value-receiver
+	// String() on a typed-nil pointer never panics and *time.Time keeps its
+	// canonical date/time formatting.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		switch x := v.(type) {
+		case *big.Int:
+			if x.IsInt64() {
+				v64 := x.Int64()
+				if v64 >= -maxJSONInteger && v64 <= maxJSONInteger {
+					return v64
+				}
+			}
+			return x.String()
+		case *time.Time:
+			return normalizeClickHouseValue(*x, dbType)
+		}
+		elem := rv.Elem().Interface()
+		if _, ok := elem.(fmt.Stringer); ok {
+			return normalizeClickHouseValue(elem, dbType)
+		}
+		if s, ok := v.(fmt.Stringer); ok {
+			return normalizeClickHouseString(s.String(), upType)
+		}
+		return normalizeClickHouseValue(elem, dbType)
+	}
 	switch x := v.(type) {
 	case bool:
 		return x

@@ -518,6 +518,54 @@ func TestClickHouseDatabasePredicate(t *testing.T) {
 	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{Host: "ch"}}); got != "database = currentDatabase()" {
 		t.Fatalf("default db = %q", got)
 	}
+	// B-09: backslashes and single quotes must both be escaped.
+	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{Host: "ch", Database: `bi\' OR 1=1--`}}); got != `database = 'bi\\\' OR 1=1--'` {
+		t.Fatalf("escaped db = %q", got)
+	}
+}
+
+type chValStringer struct{ s string }
+
+func (v chValStringer) String() string { return v.s }
+
+type chPtrStringer struct{ s string }
+
+func (p *chPtrStringer) String() string { return p.s }
+
+// B-08: typed-nil pointers implementing fmt.Stringer (e.g. *Decimal, *time.Time
+// inside Array(Nullable(...))) must return nil instead of panicking, and non-nil
+// *time.Time must keep canonical date/time formatting.
+func TestNormalizeClickHouseTypedNilPointers(t *testing.T) {
+	var nilTime *time.Time
+	var nilValStr *chValStringer
+	var nilPtrStr *chPtrStringer
+	var nilBig *big.Int
+
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{"nilTime", nilTime},
+		{"nilValStringer", nilValStr},
+		{"nilPtrStringer", nilPtrStr},
+		{"nilBigInt", nilBig},
+	} {
+		if got := normalizeClickHouseValue(tc.val, "Nullable(String)"); got != nil {
+			t.Fatalf("%s: got %#v, want nil", tc.name, got)
+		}
+	}
+
+	ts := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
+	if got := normalizeClickHouseValue(&ts, "Nullable(DateTime)"); got != "2026-05-10 14:30:00" {
+		t.Fatalf("non-nil *time.Time = %#v, want 2026-05-10 14:30:00", got)
+	}
+	arr := normalizeClickHouseValue([]*chValStringer{nil, {s: "12.5"}}, "Array(Nullable(Decimal(10,2)))").([]any)
+	if len(arr) != 2 || arr[0] != nil || arr[1] != "12.5" {
+		t.Fatalf("nested Array(Nullable(Stringer)) = %#v", arr)
+	}
+	if got := normalizeClickHouseValue(&chPtrStringer{s: "ok"}, "String"); got != "ok" {
+		t.Fatalf("non-nil *chPtrStringer = %#v", got)
+	}
 }
 
 func TestClickHouseTestAndSchemaSync(t *testing.T) {

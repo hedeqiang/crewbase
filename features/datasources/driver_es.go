@@ -150,7 +150,8 @@ func esBaseURL(cfg DataSourceConfig) (string, error) {
 		if port <= 0 {
 			port = 9200
 		}
-		raw = fmt.Sprintf("%s://%s:%d", scheme, cfg.Host, port)
+		host := strings.Trim(strings.TrimSpace(cfg.Host), "[]")
+		raw = fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 	if raw == "" {
 		return "", errors.New("Elasticsearch URL is required")

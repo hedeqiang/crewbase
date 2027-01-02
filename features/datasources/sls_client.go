@@ -16,6 +16,7 @@ import (
 	"time"
 
 	sls "github.com/aliyun/aliyun-log-go-sdk"
+	"github.com/hedeqiang/crewbase/internal/netproxy"
 )
 
 // One operation (a query, discovery or schema sync) shares a connection pool.
@@ -58,7 +59,7 @@ func newSLSClientAt(ctx context.Context, conn ResolvedConn, endpoint string) (*s
 		cname:    region == "",
 		provider: sls.NewStaticCredentialsProvider(ak, conn.Password, strings.TrimSpace(cfg.Schema)),
 		transport: &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
+			Proxy:               netproxy.Func,
 			TLSClientConfig:     makeHTTPClient(conn.Timeout, cfg.TLSMode),
 			DisableCompression:  true,
 			MaxIdleConnsPerHost: slsIndexConcurrency,

@@ -806,8 +806,14 @@ func normalizeSLSValue(col, s string, isAnalytic bool) any {
 	}
 	// SLS analytic SQL returns numbers as JSON strings; convert cleanly when numeric for charts & sorting.
 	if isAnalytic && s != "" && (s == "0" || !strings.HasPrefix(s, "0") || strings.HasPrefix(s, "0.")) {
-		if iv, err := strconv.ParseInt(s, 10, 64); err == nil && iv >= -9007199254740991 && iv <= 9007199254740991 {
-			return iv
+		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
+			if iv >= -maxJSONInteger && iv <= maxJSONInteger {
+				return iv
+			}
+			return s
+		}
+		if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+			return s
 		}
 		if fv, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 			return fv

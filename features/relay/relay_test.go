@@ -365,3 +365,133 @@ func TestRelayServerCloseDoesNotBlockOnStalledPeers(t *testing.T) {
 		t.Fatal("host still online after Close")
 	}
 }
+
+// B-05 & B-06: Cancelling a webhook or client connection must not tear down
+// the host tunnel, and replacing a stalled host connection must not block.
+func TestRelayClientOrWebhookCancelDoesNotDropHost(t *testing.T) {
+	rs := relay.NewServer(relay.ServerConfig{})
+	srv := httptest.NewServer(rs.Handler())
+	defer srv.Close()
+	defer rs.Close()
+
+	id, err := relay.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hookTok := strings.Repeat("a", 48)
+	h, err := relay.NewHost(id, srv.URL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetHooks(func() []string { return []string{hookTok} }, func(ctx context.Context, token string, hdr http.Header, body []byte) int {
+		return http.StatusAccepted
+	})
+	hctx, hcancel := context.WithCancel(context.Background())
+	defer hcancel()
+	go h.Run(hctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for !rs.Online(id.HostID()) && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !rs.Online(id.HostID()) {
+		t.Fatal("host never came online")
+	}
+	// Let hook tokens propagate.
+	time.Sleep(80 * time.Millisecond)
+
+	// Burst of immediately-cancelled webhook requests must not kill the host tunnel.
+	for range 10 {
+		rctx, rcancel := context.WithCancel(context.Background())
+		req, _ := http.NewRequestWithContext(rctx, http.MethodPost, srv.URL+"/v1/hooks/"+hookTok, strings.NewReader(`{"x":1}`))
+		rcancel()
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}
+	// Burst of client connects + abrupt CloseNow must not kill the host tunnel.
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	for range 5 {
+		dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
+		c, _, err := websocket.Dial(dctx, wsBase+"/v1/client?host="+id.HostID(), nil)
+		dcancel()
+		if err == nil {
+			_ = c.Write(context.Background(), websocket.MessageBinary, []byte("short"))
+			c.CloseNow()
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !rs.Online(id.HostID()) {
+		t.Fatal("host tunnel dropped after client/webhook cancellations")
+	}
+	// Verify a healthy webhook still succeeds after the cancellations.
+	resp, err := http.Post(srv.URL+"/v1/hooks/"+hookTok, "application/json", strings.NewReader(`{"ok":true}`))
+	if err != nil {
+		t.Fatalf("healthy webhook failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("healthy webhook status = %d, want 202", resp.StatusCode)
+	}
+}
+
+func TestRelayHostReplacementDoesNotBlockOnStalledOldHost(t *testing.T) {
+	rs := relay.NewServer(relay.ServerConfig{})
+	srv := httptest.NewServer(rs.Handler())
+	defer srv.Close()
+	defer rs.Close()
+
+	id, err := relay.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	dialAuth := func(t *testing.T) *websocket.Conn {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		c, _, err := websocket.Dial(ctx, wsBase+"/v1/host?pub="+id.PublicB64(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rawChal, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var chal struct {
+			Challenge []byte `json:"challenge"`
+		}
+		if err := json.Unmarshal(rawChal, &chal); err != nil {
+			t.Fatal(err)
+		}
+		sig, err := id.Sign(chal.Challenge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ans, _ := json.Marshal(map[string]any{"sig": sig})
+		if err := c.Write(ctx, websocket.MessageText, ans); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// First host never reads again (simulating a half-open dead TCP peer).
+	stalled := dialAuth(t)
+	defer stalled.CloseNow()
+
+	start := time.Now()
+	replacement := dialAuth(t)
+	defer replacement.CloseNow()
+	if took := time.Since(start); took >= time.Second {
+		t.Fatalf("host replacement blocked %v on stalled old host, want < 1s", took)
+	}
+	if !rs.Online(id.HostID()) {
+		t.Fatal("replacement host not online")
+	}
+}
