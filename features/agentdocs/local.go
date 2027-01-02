@@ -251,12 +251,16 @@ func (s *Service) binPath(version string) string {
 // Local reports the managed server.
 func (s *Service) Local() LocalStatus {
 	s.mu.Lock()
-	m := s.st.Managed
+	var m Managed
+	hasManaged := s.st.Managed != nil
+	if hasManaged {
+		m = *s.st.Managed
+	}
 	s.mu.Unlock()
 	s.lc.mu.Lock()
 	defer s.lc.mu.Unlock()
 	st := LocalStatus{Supported: LocalSupported(), Running: s.lc.running, Step: s.lc.step, Error: s.lc.err}
-	if m != nil {
+	if hasManaged {
 		st.URL, st.Email, st.Version = localURL(m.Port), m.Email, m.Version
 		if r := s.lc.rel; r.Tag != "" && r.Tag != m.Version && newer(r.Tag, m.Version) {
 			st.Update = &r
@@ -319,7 +323,7 @@ func (s *Service) StartLocal(ctx context.Context, r StartLocalRequest) (Status, 
 	m := &Managed{Version: rel.Tag, Port: port, Email: email}
 	s.setStep("start", "")
 	// the first start creates the account (ignored once any user exists)
-	if err := s.run(bin, m, map[string]string{"OAA_ADMIN_EMAIL": email, "OAA_ADMIN_PASSWORD": r.Password}); err != nil {
+	if err := s.run(bin, *m, map[string]string{"OAA_ADMIN_EMAIL": email, "OAA_ADMIN_PASSWORD": r.Password}); err != nil {
 		return fail("start", err)
 	}
 	base := localURL(port)
@@ -338,7 +342,8 @@ func (s *Service) StartLocal(ctx context.Context, r StartLocalRequest) (Status, 
 		_ = cs.Set(sessionRef, session)
 	}
 	s.mu.Lock()
-	s.st.Managed = m
+	mc := *m
+	s.st.Managed = &mc
 	err = s.saveLocked()
 	s.mu.Unlock()
 	if err != nil {
@@ -346,7 +351,7 @@ func (s *Service) StartLocal(ctx context.Context, r StartLocalRequest) (Status, 
 	}
 	// later starts need no password: restart supervised, without the admin env
 	s.stopLocal()
-	if err := s.run(bin, m, nil); err != nil {
+	if err := s.run(bin, mc, nil); err != nil {
 		return fail("start", err)
 	}
 	if err := waitUp(ctx, base, 30*time.Second); err != nil {
@@ -448,7 +453,7 @@ func allowedOrigins(existing, addr string) string {
 }
 
 // run starts the server and restarts it when it exits (until stopLocal).
-func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
+func (s *Service) run(bin string, m Managed, extra map[string]string) error {
 	s.killStale(m)
 	data := filepath.Join(s.appDir(), "data")
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -458,8 +463,9 @@ func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 	if err != nil {
 		return err
 	}
+	port := m.Port
 	start := func() (*exec.Cmd, error) {
-		cmd := exec.Command(bin, "serve", "--host", "127.0.0.1", "--port", strconv.Itoa(m.Port), "--data-dir", data, "--public-url", localURL(m.Port))
+		cmd := exec.Command(bin, "serve", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--data-dir", data, "--public-url", localURL(port))
 		cmd.Env = append(os.Environ(), "RUST_LOG=warn")
 		if g, ok := kernel.Lookup[*gateway.Gateway](s.c, gateway.ServiceKey); ok {
 			const key = "OAA_ALLOWED_ORIGINS"
@@ -476,8 +482,8 @@ func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 			return nil, err
 		}
 		s.mu.Lock()
-		m.PID = cmd.Process.Pid
-		if s.st.Managed == m {
+		if s.st.Managed != nil {
+			s.st.Managed.PID = cmd.Process.Pid
 			_ = s.saveLocked()
 		}
 		s.mu.Unlock()
@@ -517,8 +523,18 @@ func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 				continue
 			}
 			s.lc.mu.Lock()
-			s.lc.cmd, s.lc.running = next, true
-			s.lc.mu.Unlock()
+			select {
+			case <-stop:
+				s.lc.mu.Unlock()
+				if next.Process != nil {
+					_ = next.Process.Kill()
+				}
+				_ = next.Wait()
+				return
+			default:
+				s.lc.cmd, s.lc.running = next, true
+				s.lc.mu.Unlock()
+			}
 			cmd = next
 		}
 	}()
@@ -526,7 +542,7 @@ func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 }
 
 // killStale stops a server a previous Crewbase run left behind.
-func (s *Service) killStale(m *Managed) {
+func (s *Service) killStale(m Managed) {
 	if m.PID <= 0 {
 		return
 	}
@@ -579,9 +595,13 @@ func (s *Service) stopLocal() {
 // resumeLocal starts the managed server again when Crewbase starts.
 func (s *Service) resumeLocal(ctx context.Context) {
 	s.mu.Lock()
-	m := s.st.Managed
+	var m Managed
+	hasManaged := s.st.Managed != nil
+	if hasManaged {
+		m = *s.st.Managed
+	}
 	s.mu.Unlock()
-	if m == nil {
+	if !hasManaged {
 		return
 	}
 	bin := s.binPath(m.Version)
@@ -590,7 +610,7 @@ func (s *Service) resumeLocal(ctx context.Context) {
 		return
 	}
 	s.killStale(m)
-	s.movePort(m)
+	m.Port = s.movePort(m.Port)
 	if err := s.run(bin, m, nil); err != nil {
 		s.setStep("", err.Error())
 		return
@@ -621,9 +641,13 @@ func (s *Service) CheckLocal(ctx context.Context) (LocalStatus, error) {
 // restarts on it (the data stays) and removes the old binary.
 func (s *Service) UpdateLocal(ctx context.Context) (Status, error) {
 	s.mu.Lock()
-	m := s.st.Managed
+	var m Managed
+	hasManaged := s.st.Managed != nil
+	if hasManaged {
+		m = *s.st.Managed
+	}
 	s.mu.Unlock()
-	if m == nil {
+	if !hasManaged {
 		return Status{}, errors.New("Crewbase does not run an Open Agent Artifacts server")
 	}
 	rel, err := s.latest(ctx, true)
@@ -645,8 +669,11 @@ func (s *Service) UpdateLocal(ctx context.Context) (Status, error) {
 	defer s.restartListeners()
 	s.stopLocal()
 	s.mu.Lock()
-	m.Version = rel.Tag
-	_ = s.saveLocked()
+	if s.st.Managed != nil {
+		s.st.Managed.Version = rel.Tag
+		m = *s.st.Managed
+		_ = s.saveLocked()
+	}
 	s.mu.Unlock()
 	if err := s.run(bin, m, nil); err == nil {
 		err = waitUp(ctx, localURL(m.Port), 30*time.Second)
@@ -659,8 +686,11 @@ func (s *Service) UpdateLocal(ctx context.Context) (Status, error) {
 	// the new release did not come up: back to the old one
 	s.stopLocal()
 	s.mu.Lock()
-	m.Version = old
-	_ = s.saveLocked()
+	if s.st.Managed != nil {
+		s.st.Managed.Version = old
+		m = *s.st.Managed
+		_ = s.saveLocked()
+	}
 	s.mu.Unlock()
 	if err := s.run(s.binPath(old), m, nil); err != nil {
 		s.setStep("", err.Error())
@@ -750,25 +780,28 @@ var docsPorts = []int{8848, 18848, 28848}
 // movePort moves the managed server off a port another program also
 // listens on, and points the connection (and so every agent's MCP
 // server, on the next Sync) at the new address. Its data stays.
-func (s *Service) movePort(m *Managed) {
-	if portFree(m.Port) {
-		return
+func (s *Service) movePort(curPort int) int {
+	if portFree(curPort) {
+		return curPort
 	}
 	port, err := freePort(docsPorts...)
-	if err != nil || port == m.Port {
-		return
+	if err != nil || port == curPort {
+		return curPort
 	}
-	old := localURL(m.Port)
+	old := localURL(curPort)
 	if s.c != nil {
-		s.c.Log().Warn("agentdocs: another program listens on the docs port; moving the docs server", "from", m.Port, "to", port)
+		s.c.Log().Warn("agentdocs: another program listens on the docs port; moving the docs server", "from", curPort, "to", port)
 	}
 	s.mu.Lock()
-	m.Port = port
+	if s.st.Managed != nil {
+		s.st.Managed.Port = port
+	}
 	if strings.TrimSuffix(s.st.Settings.URL, "/") == old {
 		s.st.Settings.URL = localURL(port)
 	}
 	_ = s.saveLocked()
 	s.mu.Unlock()
+	return port
 }
 
 func waitUp(ctx context.Context, base string, d time.Duration) error {

@@ -29,7 +29,7 @@ type Mounted struct {
 func (g *Gateway) AuthorizeMount(r *http.Request, route, method string, params map[string]string, devices ...string) (*Mounted, error) {
 	tok := strings.TrimSpace(bearer(r))
 	m := &Mounted{g: g, tok: tok, route: route, method: method, devices: devices}
-	req, err := m.check(r, params)
+	req, err := m.check(r, params, true)
 	if err != nil {
 		return nil, err
 	}
@@ -37,9 +37,12 @@ func (g *Gateway) AuthorizeMount(r *http.Request, route, method string, params m
 	return m, nil
 }
 
-func (m *Mounted) check(r *http.Request, params map[string]string) (*Request, error) {
+func (m *Mounted) check(r *http.Request, params map[string]string, emitFail bool) (*Request, error) {
 	dev, id, ok := m.g.Verify(m.tok)
 	if !ok {
+		if emitFail && m.g != nil && m.g.host != nil && r != nil {
+			AuthFailed.Emit(m.g.host, AuthFailure{Remote: r.RemoteAddr, Path: r.URL.Path})
+		}
 		return nil, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"}
 	}
 	allowed := dev == "desktop"
@@ -93,7 +96,7 @@ func (m *Mounted) hold(ctx context.Context, recheck time.Duration) context.Conte
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if req, err := m.check(m.HTTP, m.Params); err != nil || req.Device != m.Device || req.DeviceID != m.DeviceID {
+				if req, err := m.check(m.HTTP, m.Params, false); err != nil || req.Device != m.Device || req.DeviceID != m.DeviceID {
 					cancel()
 					return
 				}
@@ -108,12 +111,10 @@ type kickWatch struct {
 	cancel context.CancelFunc
 }
 
-// watchKick calls cancel when Kick names device ("" is the local token,
-// which is never kicked). It returns the function that stops watching.
+// watchKick registers cancel so it is invoked when Kick names device (for
+// paired devices) or when the gateway shuts down (for all mounted connections,
+// including local desktop connections where device == "").
 func (g *Gateway) watchKick(device string, cancel context.CancelFunc) func() {
-	if device == "" {
-		return func() {}
-	}
 	w := &kickWatch{device: device, cancel: cancel}
 	g.kickMu.Lock()
 	if g.kickWatch == nil {
@@ -136,11 +137,29 @@ func (g *Gateway) kickWatchers(device string) {
 		return
 	}
 	g.kickMu.Lock()
-	defer g.kickMu.Unlock()
+	var cancels []context.CancelFunc
 	for w := range g.kickWatch {
 		if w.device == device {
-			w.cancel()
+			cancels = append(cancels, w.cancel)
 		}
+	}
+	g.kickMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// closeWatchers cancels every held mounted connection (including local owner
+// WebSockets with device == "") during gateway shutdown.
+func (g *Gateway) closeWatchers() {
+	g.kickMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(g.kickWatch))
+	for w := range g.kickWatch {
+		cancels = append(cancels, w.cancel)
+	}
+	g.kickMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
 	}
 }
 

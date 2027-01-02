@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -254,23 +255,29 @@ func originOf(rawURL string) string {
 }
 
 func isLoopbackHost(hostname string) bool {
-	h := strings.ToLower(strings.TrimSpace(hostname))
-	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(hostname), "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // hostKeyOf returns the canonical matching key for u: loopback hosts preserve
-// their port ("localhost:3000" vs "localhost:8080") for strict port isolation;
-// standard internet hosts use lowercase hostname.
+// their port ("localhost:3000" vs "localhost:8080", "[::1]:3000") for strict
+// port isolation; standard internet hosts use lowercase hostname.
 func hostKeyOf(u *url.URL) string {
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if isLoopbackHost(h) {
-		if p := u.Port(); p != "" {
-			return h + ":" + p
+		p := u.Port()
+		if p == "" {
+			if strings.EqualFold(u.Scheme, "https") {
+				p = "443"
+			} else {
+				p = "80"
+			}
 		}
-		if u.Scheme == "https" {
-			return h + ":443"
-		}
-		return h + ":80"
+		return net.JoinHostPort(h, p)
 	}
 	return h
 }

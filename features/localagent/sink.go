@@ -257,25 +257,31 @@ func (t *turnSink) allowedPath(path string, write bool) (root, rel string, ok bo
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		name, err := filepath.Rel(dir, path)
-		if err != nil || !filepath.IsLocal(name) {
+		actual, err := filepath.EvalSymlinks(dir)
+		if err != nil {
 			continue
 		}
-		if actual, err := filepath.EvalSymlinks(dir); err != nil || actual != dir {
-			return "", "", false
-		}
-		cur := dir
-		for _, part := range strings.Split(name, string(filepath.Separator)) {
-			cur = filepath.Join(cur, part)
-			st, err := os.Lstat(cur)
-			if os.IsNotExist(err) {
-				break
-			}
-			if err != nil || st.Mode()&os.ModeSymlink != 0 {
-				return "", "", false
+		name, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsLocal(name) {
+			name, err = filepath.Rel(actual, path)
+			if err != nil || !filepath.IsLocal(name) {
+				continue
 			}
 		}
-		return dir, name, true
+		if name != "." {
+			cur := actual
+			for _, part := range strings.Split(name, string(filepath.Separator)) {
+				cur = filepath.Join(cur, part)
+				st, err := os.Lstat(cur)
+				if os.IsNotExist(err) {
+					break
+				}
+				if err != nil || st.Mode()&os.ModeSymlink != 0 {
+					return "", "", false
+				}
+			}
+		}
+		return actual, name, true
 	}
 	return "", "", false
 }
@@ -339,7 +345,7 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		if allInside {
 			return true, false
 		}
-	case mode == agent.ModeSandbox && category == "exec" && safeWorkspaceCommand(args, summary):
+	case mode == agent.ModeSandbox && category == "exec" && t.safeWorkspaceCommand(args, summary):
 		// The sandbox is intended to let an agent work through ordinary local
 		// development tasks. Keep approval for commands whose impact cannot be
 		// inferred from a small, explicit allowlist.
@@ -381,9 +387,18 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 }
 
 // safeWorkspaceCommand covers read-only inspection and common local
-// development commands. Shell composition and interpreters stay interactive
-// because their real effect cannot be inferred safely from the first token.
+// development commands. Shell composition, environment variable prefixes,
+// dangerous flags, protected paths, and paths outside the workspace stay
+// interactive so they require explicit approval.
+func (t *turnSink) safeWorkspaceCommand(args any, summary string) bool {
+	return checkSafeWorkspaceCommand(t, args, summary)
+}
+
 func safeWorkspaceCommand(args any, summary string) bool {
+	return checkSafeWorkspaceCommand(nil, args, summary)
+}
+
+func checkSafeWorkspaceCommand(t *turnSink, args any, summary string) bool {
 	command := ""
 	switch v := args.(type) {
 	case map[string]string:
@@ -404,21 +419,27 @@ func safeWorkspaceCommand(args any, summary string) bool {
 		command = strings.TrimSpace(summary)
 		command = strings.TrimPrefix(command, "run ")
 	}
-	if command == "" || strings.ContainsAny(command, ";&|><`\n\r$()") {
+	// Reject shell metacharacters, command/variable expansion, quotes/escapes
+	// that could hide path traversal, and tilde home-directory expansion.
+	if command == "" || strings.ContainsAny(command, ";&|><`\n\r$()~\"'\\") {
 		return false
 	}
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return false
 	}
-	base := filepath.Base(fields[0])
-	for strings.Contains(base, "=") && len(fields) > 1 {
-		fields = fields[1:]
-		base = filepath.Base(fields[0])
+	// Reject KEY=VAL environment variable prefixes (e.g. LD_PRELOAD=..., NODE_OPTIONS=...).
+	if strings.Contains(fields[0], "=") {
+		return false
 	}
+	// Reject path-qualified binaries outside standard names (e.g. ./evil, /tmp/ls).
+	if strings.Contains(fields[0], "/") {
+		return false
+	}
+	base := fields[0]
 	safe := map[string]bool{
 		"pwd": true, "ls": true, "find": true, "rg": true, "grep": true,
-		"cat": true, "head": true, "tail": true, "sed": true, "awk": true,
+		"cat": true, "head": true, "tail": true, "sed": true,
 		"sort": true, "uniq": true, "wc": true, "file": true, "which": true,
 		"gofmt": true, "go": true, "cargo": true, "pytest": true, "ruff": true,
 		"make": true, "npm": true, "pnpm": true, "yarn": true, "bun": true,
@@ -428,21 +449,168 @@ func safeWorkspaceCommand(args any, summary string) bool {
 	if !safe[base] {
 		return false
 	}
-	if base != "git" {
-		return true
-	}
-	for _, field := range fields[1:] {
-		if strings.HasPrefix(field, "-") {
-			continue
+
+	rest := fields[1:]
+	isWriteCmd := base == "gofmt"
+
+	// Command-specific dangerous flag & subcommand checks.
+	switch base {
+	case "find":
+		for _, f := range rest {
+			switch strings.ToLower(f) {
+			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf":
+				return false
+			}
 		}
-		switch field {
-		case "status", "diff", "log", "show", "branch", "blame", "add", "commit":
-			return !strings.Contains(command, "--amend")
+	case "sed":
+		for _, f := range rest {
+			if f == "-i" || strings.HasPrefix(f, "-i") || f == "--in-place" || strings.HasPrefix(f, "--in-place=") ||
+				f == "-f" || strings.HasPrefix(f, "-f") || f == "--file" || strings.HasPrefix(f, "--file=") {
+				return false
+			}
+		}
+	case "go":
+		sub := ""
+		for _, f := range rest {
+			if strings.HasPrefix(f, "-") {
+				if strings.HasPrefix(f, "-exec") || strings.HasPrefix(f, "-toolexec") || strings.HasPrefix(f, "-overlay") {
+					return false
+				}
+				continue
+			}
+			sub = f
+			break
+		}
+		switch sub {
+		case "test", "vet", "build", "fmt", "list", "version":
+		default:
+			return false
+		}
+		for _, f := range rest {
+			if f == "-exec" || strings.HasPrefix(f, "-exec=") || f == "-toolexec" || strings.HasPrefix(f, "-toolexec=") || f == "-overlay" || strings.HasPrefix(f, "-overlay=") {
+				return false
+			}
+		}
+	case "git":
+		sub := ""
+		for i, f := range rest {
+			if f == "-c" || strings.HasPrefix(f, "-c=") ||
+				f == "-C" || strings.HasPrefix(f, "-C") && len(f) > 2 ||
+				f == "--config-env" || strings.HasPrefix(f, "--config-env=") ||
+				f == "--git-dir" || strings.HasPrefix(f, "--git-dir=") ||
+				f == "--work-tree" || strings.HasPrefix(f, "--work-tree=") ||
+				f == "--exec-path" || strings.HasPrefix(f, "--exec-path=") ||
+				f == "--upload-pack" || strings.HasPrefix(f, "--upload-pack=") ||
+				f == "--receive-pack" || strings.HasPrefix(f, "--receive-pack=") ||
+				f == "--ext-diff" || f == "--textconv" ||
+				f == "--amend" || f == "--no-verify" || f == "--force" || f == "-f" {
+				return false
+			}
+			if sub == "" && !strings.HasPrefix(f, "-") {
+				sub = f
+				// Flags before subcommand must not take arbitrary path/config values.
+				if i > 0 {
+					for _, pf := range rest[:i] {
+						if !strings.HasPrefix(pf, "-") {
+							return false
+						}
+					}
+				}
+			}
+		}
+		switch sub {
+		case "status", "diff", "log", "show", "branch", "blame":
+		case "add", "commit":
+			isWriteCmd = true
 		default:
 			return false
 		}
 	}
-	return false
+
+	// Validate path arguments against workspace boundaries and protectedPath.
+	checkArgPath := func(arg string, write bool) bool {
+		p := arg
+		if p == "./..." {
+			p = "."
+		} else if strings.HasSuffix(p, "/...") {
+			p = strings.TrimSuffix(p, "/...")
+		}
+		if p == "" {
+			return true
+		}
+		if strings.HasPrefix(p, "~") || protectedPath(p) {
+			return false
+		}
+		if t != nil && t.ws != "" {
+			_, _, ok := t.allowedPath(p, write)
+			return ok
+		}
+		// Without a turnSink workspace, still reject absolute paths and parent traversal.
+		if filepath.IsAbs(p) {
+			return false
+		}
+		clean := filepath.Clean(p)
+		return clean == "." || filepath.IsLocal(clean)
+	}
+
+	// File-reading/listing commands treat positional args as paths; for rg/grep/sed
+	// the first positional arg is the pattern/script and subsequent args are paths.
+	filePosStart := -1
+	switch base {
+	case "ls", "find", "cat", "head", "tail", "sort", "uniq", "wc", "file", "gofmt":
+		filePosStart = 0
+	case "rg", "grep", "sed":
+		filePosStart = 1
+	}
+
+	posIdx := 0
+	skipNextVal := false
+	for _, f := range rest {
+		if skipNextVal {
+			skipNextVal = false
+			if looksLikePath(f) && !checkArgPath(f, isWriteCmd) {
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(f, "-") {
+			// Check --flag=value where value looks like a path or protected path.
+			if _, val, ok := strings.Cut(f, "="); ok && val != "" {
+				if looksLikePath(val) || protectedPath(val) {
+					if !checkArgPath(val, isWriteCmd) {
+						return false
+					}
+				}
+			} else if f == "-C" || f == "-f" || f == "--prefix" || f == "--cwd" || f == "--manifest-path" || f == "-o" {
+				// Reject directory-changing flags outright on build/dev tools, or validate their path next.
+				if f == "-C" || f == "--prefix" || f == "--cwd" || f == "--manifest-path" {
+					return false
+				}
+				skipNextVal = true
+			}
+			continue
+		}
+		if filePosStart >= 0 && posIdx >= filePosStart {
+			if !checkArgPath(f, isWriteCmd) {
+				return false
+			}
+		} else if looksLikePath(f) || protectedPath(f) {
+			if !checkArgPath(f, isWriteCmd) {
+				return false
+			}
+		}
+		posIdx++
+	}
+	return true
+}
+
+func looksLikePath(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return s == "." || s == ".."
+	}
+	return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") ||
+		strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") ||
+		strings.Contains(s, "/")
 }
 
 func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string, usage llm.Usage) (agentloop.ExternalTurnResult, error) {

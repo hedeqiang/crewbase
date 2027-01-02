@@ -136,6 +136,26 @@ func TestSafeWorkspaceCommandPolicy(t *testing.T) {
 	for _, command := range []string{
 		"rm -rf .", "git push origin main", "git reset --hard", "python -c 'import os; os.remove(\"x\")'",
 		"go test ./... && rm -rf /", "sh -c 'go test ./...'", "git commit --amend -m fix",
+		// B-11 regressions: env prefixes, dangerous flags, out-of-workspace & protected paths
+		"LD_PRELOAD=/tmp/x.so ls",
+		"NODE_OPTIONS=--require=/tmp/x.js npm --version",
+		"cat ~/.ssh/id_rsa",
+		"head ~/.crewbase/token",
+		"rg . ~/.aws",
+		"cat /etc/passwd",
+		"cat ../outside.txt",
+		"cat .git/config",
+		"cat .claude/settings.json",
+		"find / -delete",
+		"find . -delete",
+		"find . -exec id {} ;",
+		"sed -i s/a/b/ file.txt",
+		"go run ./cmd/evil",
+		"go test -exec=/tmp/evil ./...",
+		"git --git-dir=/other/.git --work-tree=/ add -A",
+		"git -c core.fsmonitor=/tmp/evil status",
+		"git -C /other status",
+		"awk {print} file.txt",
 	} {
 		if safeWorkspaceCommand(map[string]string{"command": command}, "") {
 			t.Errorf("expected command to require approval: %q", command)

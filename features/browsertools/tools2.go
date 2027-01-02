@@ -388,7 +388,13 @@ func (t *bt) tabsTool(ctx context.Context, call tools.Call) (tools.Result, error
 		if err != nil {
 			return fail(err)
 		}
-		if raw != "" && t.rules != nil {
+		if s, sctx, cancel, serr := t.session(ctx, call); serr == nil {
+			lerr := t.leftAllowlist(sctx, call, s)
+			cancel()
+			if lerr != nil {
+				return tools.Errorf("%v", lerr), nil
+			}
+		} else if raw != "" && t.rules != nil {
 			t.rules.RecordVisited(call.Agent, raw)
 		}
 		return tools.Result{
@@ -407,6 +413,9 @@ func (t *bt) tabsTool(ctx context.Context, call tools.Call) (tools.Result, error
 			return fail(err)
 		}
 		defer cancel()
+		if err := t.leftAllowlist(sctx, call, s); err != nil {
+			return tools.Errorf("%v", err), nil
+		}
 		return t.snap(sctx, s, fmt.Sprintf("Switched to tab %s.\n", a.TabID))
 	case "close":
 		if a.TabID == "" {

@@ -77,12 +77,20 @@ func (s *Service) TeamVisible(w Who, team string) bool {
 	}
 	team = agent.TeamOf(team)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	t, ok := s.items[team]
-	s.mu.Unlock()
 	if !ok {
 		return false
 	}
-	return t.Visibility == Public || s.RoleIn(w, team) != ""
+	if t.Visibility == Public {
+		return true
+	}
+	for _, p := range t.People {
+		if p.ID == w.ID {
+			return true
+		}
+	}
+	return false
 }
 
 // CanAct reports whether w may send, approve and change things in team.
@@ -101,6 +109,13 @@ func (s *Service) CanManage(w Who, team string) bool {
 
 // AgentVisible reports whether w sees agent a.
 func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
+	return s.agentVisibleDepth(w, a, 0)
+}
+
+func (s *Service) agentVisibleDepth(w Who, a *agent.Agent, depth int) bool {
+	if depth > 16 {
+		return false
+	}
 	sp := a.Spec()
 	if sp.Primary || sp.Kind == agent.KindChat {
 		owner := sp.Owner
@@ -111,17 +126,40 @@ func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
 	}
 	if sp.Ephemeral && sp.Parent != "" {
 		if p, ok := s.agents.Get(sp.Parent); ok {
-			return s.AgentVisible(w, p)
+			return s.agentVisibleDepth(w, p, depth+1)
 		}
+		// Parent agent was deleted: fail closed to host admins rather than
+		// falling back to a public default team.
+		return w.admin()
 	}
 	return s.TeamVisible(w, sp.TeamID())
 }
 
 // agentAct reports whether w may act on agent a.
 func (s *Service) agentAct(w Who, a *agent.Agent) bool {
+	return s.agentActDepth(w, a, 0)
+}
+
+func (s *Service) agentActDepth(w Who, a *agent.Agent, depth int) bool {
+	if depth > 16 {
+		return false
+	}
 	sp := a.Spec()
 	if sp.Primary || sp.Kind == agent.KindChat {
 		return s.AgentVisible(w, a)
+	}
+	if sp.Ephemeral && sp.Parent != "" {
+		p, ok := s.agents.Get(sp.Parent)
+		if !ok {
+			return w.admin()
+		}
+		if !s.agentActDepth(w, p, depth+1) {
+			return false
+		}
+		psp := p.Spec()
+		if psp.Primary || psp.Kind == agent.KindChat {
+			return true
+		}
 	}
 	return s.CanAct(w, sp.TeamID())
 }
@@ -169,6 +207,13 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 }
 
 func (s *Service) sessionAct(w Who, id string) bool {
+	return s.sessionActDepth(w, id, 0)
+}
+
+func (s *Service) sessionActDepth(w Who, id string, depth int) bool {
+	if depth > 16 {
+		return false
+	}
 	ss, err := s.agents.Sessions().Get(id)
 	if err != nil {
 		return false
@@ -181,6 +226,10 @@ func (s *Service) sessionAct(w Who, id string) bool {
 		if !s.CanAct(w, team) {
 			return false
 		}
+	}
+	child := m.Kind == "subagent" && m.Parent != "" && m.Parent != id
+	if child && !s.sessionActDepth(w, m.Parent, depth+1) {
+		return false
 	}
 	if m.Kind == "workflow" && len(m.Agents) > 0 {
 		return s.allAgents(w, m.Agents, true)
@@ -195,6 +244,12 @@ func (s *Service) sessionAct(w Who, id string) bool {
 		if a, ok := s.agents.Get(x); ok {
 			return s.agentAct(w, a)
 		}
+	}
+	if child {
+		return true
+	}
+	if m.Parent != "" && m.Parent != id {
+		return s.sessionActDepth(w, m.Parent, depth+1)
 	}
 	return w.admin()
 }
@@ -228,6 +283,24 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 					if !s.SessionVisible(w, p.Session) {
 						return errHidden
 					}
+				}
+			}
+		case route == "/api/teams/{id}/agents" && r.HTTP.Method != "GET":
+			var b struct {
+				Agent string `json:"agent"`
+			}
+			_ = json.Unmarshal(r.Body, &b)
+			if a, ok := s.agents.Get(b.Agent); ok && !s.AgentVisible(w, a) {
+				return errHidden
+			}
+		case route == "/api/channels" && r.HTTP.Method != "GET":
+			var b struct {
+				Members []string `json:"members"`
+			}
+			_ = json.Unmarshal(r.Body, &b)
+			for _, id := range b.Members {
+				if a, ok := s.agents.Get(id); ok && !s.AgentVisible(w, a) {
+					return errHidden
 				}
 			}
 		}
@@ -303,6 +376,20 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 		if write && !strings.HasSuffix(route, "/join") && !s.CanManage(w, id) {
 			return &gateway.Error{Status: 403, Code: "forbidden", Message: "只有团队负责人或管理员能修改这个团队"}
 		}
+		if route == "/api/teams/{id}/agents" && write {
+			var b struct {
+				Agent string `json:"agent"`
+			}
+			_ = json.Unmarshal(r.Body, &b)
+			if a, ok := s.agents.Get(b.Agent); ok {
+				if !s.AgentVisible(w, a) {
+					return errHidden
+				}
+				if !s.agentAct(w, a) {
+					return errRead
+				}
+			}
+		}
 	case route == "/api/agents" && write:
 		var b struct {
 			Kind string `json:"kind"`
@@ -318,8 +405,13 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 		}
 		_ = json.Unmarshal(r.Body, &b)
 		for _, id := range b.Members {
-			if a, ok := s.agents.Get(id); ok && !s.agentAct(w, a) {
-				return errRead
+			if a, ok := s.agents.Get(id); ok {
+				if !s.AgentVisible(w, a) {
+					return errHidden
+				}
+				if !s.agentAct(w, a) {
+					return errRead
+				}
 			}
 		}
 	}
@@ -331,7 +423,7 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 // streamed token, so an event that names nothing is let through without
 // resolving who the subscriber is.
 func (s *Service) eventVisible(deviceID string, e *gateway.Event) bool {
-	adminOnly := e.Type == "devices.changed" || e.Type == "members.changed" || e.Type == "computer.state"
+	adminOnly := e.Type == "devices.changed" || e.Type == "members.changed" || e.Type == "computer.state" || e.Type == "mcp" || strings.HasPrefix(e.Type, "mcp.")
 	scopedType := e.Type == "agent.updated" || e.Type == "agent.deleted" ||
 		e.Type == "achievement.unlocked" || e.Type == "git.changed"
 	k := e.Keys

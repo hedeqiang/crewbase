@@ -640,3 +640,73 @@ func TestBrowserGuidanceInToolDescriptionNotGlobalPrompt(t *testing.T) {
 		}
 	}
 }
+
+// B-10 & B-48: Dynamic rules (RuleDeny / allowlist) must be enforced after
+// redirects/actions by leftAllowlist, IPv6/loopback host matching must use
+// bracketed host:port, and Local() must reject proxied requests.
+func TestBrowserDynamicRulesPostNavIPv6AndLocalProxyHeaders(t *testing.T) {
+	// 1. IPv6 and loopback normalization.
+	rs := newRulesStore("")
+	if err := rs.Set(RulesConfig{
+		Mode: "open",
+		ExecuteRules: []DomainRule{
+			{Pattern: "[::1]:3000", Action: RuleDeny},
+			{Pattern: "127.0.0.2:8080", Action: RuleDeny},
+			{Pattern: "dev.localhost:5173", Action: RuleDeny},
+			{Pattern: "evil.example.com", Action: RuleDeny},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		"http://[::1]:3000/secret",
+		"http://127.0.0.2:8080/admin",
+		"http://dev.localhost:5173/",
+		"https://evil.example.com/landing",
+	} {
+		if act, key := rs.Evaluate("sess1", u); act != RuleDeny {
+			t.Fatalf("Evaluate(%q) = (%q, %q), want deny", u, act, key)
+		}
+	}
+	if act, _ := rs.Evaluate("sess1", "http://[::1]:3001/ok"); act != RuleAllow {
+		t.Fatalf("different IPv6 port must be allowed, got %q", act)
+	}
+
+	// 2. Post-navigation redirect to RuleDeny site is caught by leftAllowlist.
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	mb := &mockVisualBrowser{
+		ctl:  browser.NewControl(h),
+		page: &mockVisualPage{url: "https://evil.example.com/redirected", title: "Evil"},
+	}
+	btSvc := &bt{c: h.Root(), b: mb, rules: rs, action: 5 * time.Second}
+	s, sctx, cancel, err := btSvc.session(context.Background(), tools.Call{Agent: "kai", Mode: agent.ModeSandbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if err := btSvc.leftAllowlist(sctx, tools.Call{Agent: "kai", Mode: agent.ModeSandbox}, s); err == nil {
+		t.Fatal("leftAllowlist must block post-redirect navigation to RuleDeny host")
+	}
+	if mb.page.url != "about:blank" {
+		t.Fatalf("page was not reset to about:blank after RuleDeny redirect: %q", mb.page.url)
+	}
+
+	// 3. Local() rejects proxy headers even on loopback desktop owner requests.
+	mkReq := func(hdrs map[string]string) *gateway.Request {
+		r, _ := http.NewRequest("POST", "http://127.0.0.1:7788/api/browser/open", nil)
+		r.RemoteAddr = "127.0.0.1:54321"
+		for k, v := range hdrs {
+			r.Header.Set(k, v)
+		}
+		return &gateway.Request{HTTP: r, Device: "desktop"}
+	}
+	if !Local(mkReq(nil)) {
+		t.Fatal("direct loopback desktop owner must be Local")
+	}
+	for _, hdr := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if Local(mkReq(map[string]string{hdr: "203.0.113.10"})) {
+			t.Fatalf("Local() must reject request with %s header", hdr)
+		}
+	}
+}

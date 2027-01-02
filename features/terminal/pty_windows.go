@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -10,15 +11,18 @@ import (
 	"sync"
 
 	pty "github.com/aymanbagabas/go-pty"
+	"golang.org/x/sys/windows"
 )
 
 type winPTY struct {
-	pty     pty.Pty
-	cmd     *pty.Cmd
-	mu      sync.Mutex
-	closed  bool
-	done    chan struct{}
-	waitErr error
+	pty        pty.Pty
+	cmd        *pty.Cmd
+	mu         sync.Mutex
+	conClosed  bool
+	pipeClosed bool
+	done       chan struct{}
+	waitErr    error
+	closeConFn func(windows.Handle)
 }
 
 type winPipeProc struct {
@@ -74,21 +78,24 @@ func startCommand(cmd *exec.Cmd, cols, rows int) (Process, string, error) {
 }
 
 // newWinPTY starts a background waiter goroutine so that when the attached
-// child exits naturally, ConPTY is closed immediately (releasing conhost.exe's
-// write end of outPipe) and termSession.readLoop() unblocks instead of hanging.
+// child exits naturally, only the ConPTY pseudo-console handle is closed first
+// (allowing conhost.exe to flush buffered output and close its write end of
+// outPipe so readLoop drains all trailing bytes until EOF before pipes close).
 func newWinPTY(p pty.Pty, cmd *pty.Cmd, waitFn func() error) *winPTY {
 	wp := &winPTY{
-		pty:  p,
-		cmd:  cmd,
-		done: make(chan struct{}),
+		pty:        p,
+		cmd:        cmd,
+		done:       make(chan struct{}),
+		closeConFn: windows.ClosePseudoConsole,
 	}
 	go func() {
 		if waitFn != nil {
 			wp.waitErr = waitFn()
 		}
 		close(wp.done)
-		// Child already exited; close the pseudo-console without killing.
-		_ = wp.closePTY(false)
+		// Child already exited; release the pseudo-console handle without
+		// closing outPipe so buffered trailing output drains cleanly to EOF.
+		_ = wp.releaseConsole()
 	}()
 	return wp
 }
@@ -128,7 +135,7 @@ func (w *winPTY) Write(p []byte) (int, error) { return w.pty.Write(p) }
 func (w *winPTY) Resize(cols, rows int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed {
+	if w.conClosed || w.pipeClosed {
 		return nil
 	}
 	return w.pty.Resize(clamp(cols, 20, 400), clamp(rows, 8, 200))
@@ -146,21 +153,65 @@ func (w *winPTY) Wait() error {
 	return w.waitErr
 }
 
+// releaseConsole closes only the HPCON handle on natural child exit so
+// outPipe remains open for readLoop to drain trailing output to EOF.
+// For non-ConPty implementations (e.g. fakes without an HPCON handle), it
+// falls back to closing the pty immediately so Read unblocks.
+func (w *winPTY) releaseConsole() error {
+	w.mu.Lock()
+	if w.conClosed || w.pipeClosed {
+		w.mu.Unlock()
+		return nil
+	}
+	if cp, ok := w.pty.(pty.ConPty); ok {
+		if h := windows.Handle(cp.Fd()); h != 0 {
+			w.conClosed = true
+			fn := w.closeConFn
+			if fn == nil {
+				fn = windows.ClosePseudoConsole
+			}
+			fn(h)
+			w.mu.Unlock()
+			return nil
+		}
+	}
+	w.conClosed = true
+	w.pipeClosed = true
+	err := w.pty.Close()
+	w.mu.Unlock()
+	return err
+}
+
 func (w *winPTY) Close() error {
 	return w.closePTY(true)
 }
 
 func (w *winPTY) closePTY(kill bool) error {
 	w.mu.Lock()
-	if w.closed {
+	if w.pipeClosed {
 		w.mu.Unlock()
 		return nil
 	}
-	w.closed = true
+	w.pipeClosed = true
 	if kill && w.cmd != nil && w.cmd.Process != nil {
 		_ = w.cmd.Process.Kill()
 	}
-	err := w.pty.Close()
+	var err error
+	if w.conClosed {
+		if cp, ok := w.pty.(pty.ConPty); ok {
+			var inErr, outErr error
+			if ip := cp.InputPipe(); ip != nil {
+				inErr = ip.Close()
+			}
+			if op := cp.OutputPipe(); op != nil {
+				outErr = op.Close()
+			}
+			err = errors.Join(inErr, outErr)
+		}
+	} else {
+		w.conClosed = true
+		err = w.pty.Close()
+	}
 	w.mu.Unlock()
 	return err
 }

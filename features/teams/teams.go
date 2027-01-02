@@ -196,6 +196,14 @@ func cleanPeople(ps []Person) ([]Person, error) {
 	return out, nil
 }
 
+func cloneTeam(t *Team) Team {
+	cp := *t
+	if t.People != nil {
+		cp.People = append([]Person(nil), t.People...)
+	}
+	return cp
+}
+
 // Exists reports whether id names a team ("" = the default team).
 func (s *Service) Exists(id string) bool {
 	s.mu.Lock()
@@ -237,13 +245,14 @@ func (s *Service) Create(in Input, by string) (View, error) {
 		}
 	}
 	s.items[t.ID] = t
+	cp := cloneTeam(t)
 	err = s.saveLocked()
 	s.mu.Unlock()
 	if err != nil {
 		return View{}, err
 	}
 	Changed.Emit(s.c, t.ID)
-	return s.view(*t), nil
+	return s.view(cp), nil
 }
 
 // Update edits a team.
@@ -254,7 +263,7 @@ func (s *Service) Update(id string, in Input) (View, error) {
 		s.mu.Unlock()
 		return View{}, os.ErrNotExist
 	}
-	nt := *t
+	nt := cloneTeam(t)
 	if strings.TrimSpace(in.Name) != "" {
 		name, err := cleanName(in.Name)
 		if err != nil {
@@ -305,13 +314,14 @@ func (s *Service) Update(id string, in Input) (View, error) {
 		nt.People = ps
 	}
 	*t = nt
+	cp := cloneTeam(t)
 	err := s.saveLocked()
 	s.mu.Unlock()
 	if err != nil {
 		return View{}, err
 	}
 	Changed.Emit(s.c, id)
-	return s.view(nt), nil
+	return s.view(cp), nil
 }
 
 // count returns the agents, blank chats and channels of a team.
@@ -345,7 +355,7 @@ func (s *Service) List() []View {
 	s.mu.Lock()
 	list := make([]Team, 0, len(s.items))
 	for _, t := range s.items {
-		list = append(list, *t)
+		list = append(list, cloneTeam(t))
 	}
 	s.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool {
@@ -391,10 +401,14 @@ func (s *Service) Move(agentID, team string) (*agent.Agent, error) {
 	if !ok {
 		return nil, os.ErrNotExist
 	}
-	if a.Spec().Ephemeral {
+	sp := a.Spec()
+	if sp.Primary || sp.Kind == agent.KindChat {
+		return nil, errors.New("主助理和私聊不能移动到其他团队")
+	}
+	if sp.Ephemeral {
 		return nil, errors.New("子 Agent 跟随它的上级所在的团队")
 	}
-	if a.Spec().TeamID() == team {
+	if sp.TeamID() == team {
 		return a, nil
 	}
 	for _, m := range s.agents.Sessions().List() {
@@ -460,7 +474,10 @@ func addPerson(ps []Person, p Person) []Person {
 			return ps
 		}
 	}
-	return append(ps, p)
+	out := make([]Person, len(ps)+1)
+	copy(out, ps)
+	out[len(ps)] = p
+	return out
 }
 
 // onMember: new host members join the default team; removed ones leave
@@ -476,7 +493,7 @@ func (s *Service) onMember(e members.Event) {
 		}
 	case "removed":
 		for _, t := range s.items {
-			out := t.People[:0]
+			out := make([]Person, 0, len(t.People))
 			for _, p := range t.People {
 				if p.ID != e.Member.ID {
 					out = append(out, p)
@@ -510,7 +527,7 @@ func (s *Service) Join(w Who, id string) (View, error) {
 	}
 	t.People = addPerson(t.People, Person{ID: w.ID, Role: RoleMember})
 	err := s.saveLocked()
-	v := *t
+	v := cloneTeam(t)
 	s.mu.Unlock()
 	if err != nil {
 		return View{}, err

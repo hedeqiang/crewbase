@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	pty "github.com/aymanbagabas/go-pty"
+	"golang.org/x/sys/windows"
 )
 
 type fakeWinPty struct {
@@ -123,5 +125,76 @@ func TestWinPTYNaturalExitUnblocksReadAndPreventsResizeAfterClose(t *testing.T) 
 	}
 	if fp.resizeOnDead.Load() {
 		t.Fatal("Resize raced with Close and touched a closed pseudo-console")
+	}
+}
+
+type fakeConPty struct {
+	inR, inW   *os.File
+	outR, outW *os.File
+	fd         uintptr
+	closeCalls atomic.Int32
+}
+
+func (f *fakeConPty) Read(p []byte) (int, error)  { return f.outR.Read(p) }
+func (f *fakeConPty) Write(p []byte) (int, error) { return f.inW.Write(p) }
+func (f *fakeConPty) Name() string                { return "fake-conpty" }
+func (f *fakeConPty) Fd() uintptr                 { return f.fd }
+func (f *fakeConPty) Resize(_, _ int) error       { return nil }
+func (f *fakeConPty) InputPipe() *os.File         { return f.inW }
+func (f *fakeConPty) OutputPipe() *os.File        { return f.outR }
+func (f *fakeConPty) Command(name string, args ...string) *pty.Cmd {
+	return &pty.Cmd{Path: name, Args: append([]string{name}, args...)}
+}
+func (f *fakeConPty) CommandContext(_ context.Context, name string, args ...string) *pty.Cmd {
+	return f.Command(name, args...)
+}
+func (f *fakeConPty) Close() error {
+	f.closeCalls.Add(1)
+	return errors.Join(f.inW.Close(), f.outR.Close())
+}
+
+// B-47: On natural exit of a real ConPTY, releaseConsole closes only the HPCON
+// handle (not outPipe) so trailing output drains completely to EOF before Close.
+func TestWinConPTYNaturalExitDrainsTrailingOutputBeforeClosingPipes(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inR.Close()
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeConPty{inR: inR, inW: inW, outR: outR, outW: outW, fd: 42}
+	var conClosed atomic.Int32
+	exitCh := make(chan error, 1)
+	wp := newWinPTY(fc, nil, func() error { return <-exitCh })
+	wp.closeConFn = func(h windows.Handle) {
+		conClosed.Add(1)
+		// Simulate conhost flushing final buffered output and closing its write end.
+		_, _ = outW.Write([]byte("TRAILING_OUTPUT_LINE\n"))
+		_ = outW.Close()
+	}
+
+	exitCh <- nil
+	_ = wp.Wait()
+
+	got, err := io.ReadAll(wp)
+	if err != nil {
+		t.Fatalf("ReadAll after natural exit: %v", err)
+	}
+	if string(got) != "TRAILING_OUTPUT_LINE\n" {
+		t.Fatalf("trailing output truncated: got %q", string(got))
+	}
+	if conClosed.Load() != 1 {
+		t.Fatalf("expected ClosePseudoConsole called once, got %d", conClosed.Load())
+	}
+	// Closing winPTY afterwards must close the pipes without calling pty.Close()
+	// (which would double-close the HPCON handle).
+	if err := wp.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if fc.closeCalls.Load() != 0 {
+		t.Fatalf("expected pty.Close not called after releaseConsole, got %d", fc.closeCalls.Load())
 	}
 }

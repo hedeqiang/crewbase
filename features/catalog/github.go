@@ -88,8 +88,9 @@ type githubSignIn struct {
 	client              *http.Client
 	tick, refreshBefore time.Duration
 
-	mu    sync.Mutex
-	flows map[string]*deviceFlow // by preset id
+	mu      sync.Mutex
+	tokenMu sync.Mutex             // serializes credential updates between store and refreshDue
+	flows   map[string]*deviceFlow // by preset id
 }
 
 func newGitHubSignIn(s *Service, cfg Config) *githubSignIn {
@@ -254,6 +255,7 @@ func (g *githubSignIn) Start(id, scope string) (SignInView, error) {
 	}
 	f := &deviceFlow{cancel: cancel, view: SignInView{State: "pending", UserCode: da.UserCode, VerificationURI: da.VerificationURI,
 		ExpiresAt: da.Expiry.UTC()}}
+	view := f.view
 	g.mu.Lock()
 	if old := g.flows[id]; old != nil {
 		old.cancel()
@@ -261,7 +263,7 @@ func (g *githubSignIn) Start(id, scope string) (SignInView, error) {
 	g.flows[id] = f
 	g.mu.Unlock()
 	go g.poll(ctx, f, p, scope, cfg, da)
-	return f.view, nil
+	return view, nil
 }
 
 // View returns the sign-in in progress (or finished) for preset id.
@@ -396,6 +398,8 @@ func tokenInput(p Preset) string {
 // store keeps the token and creates (or, signing in again, updates and
 // reconnects) the preset's server.
 func (g *githubSignIn) store(p Preset, scope, clientID string, tok *oauth2.Token) (string, error) {
+	g.tokenMu.Lock()
+	defer g.tokenMu.Unlock()
 	svc, cs := g.s.mcp(), g.s.creds()
 	if svc == nil {
 		return "", errors.New("the mcp service is not running")
@@ -512,7 +516,9 @@ func (g *githubSignIn) refreshDue(ctx context.Context) {
 			continue
 		}
 		ref := mcp.SignInRef(p.Server)
+		g.tokenMu.Lock()
 		raw, err := cs.Resolve(ctx, ref)
+		g.tokenMu.Unlock()
 		if err != nil || raw == "" {
 			continue
 		}
@@ -520,15 +526,26 @@ func (g *githubSignIn) refreshDue(ctx context.Context) {
 		if json.Unmarshal([]byte(raw), &st) != nil || st.RefreshToken == "" || time.Until(st.Expiry) > g.refreshBefore {
 			continue
 		}
+		origRefresh := st.RefreshToken
 		id := st.ClientID
 		if id == "" {
 			id = g.clientID
 		}
 		cfg := g.oauthConfig(id, false)
 		tok, err := cfg.TokenSource(g.oauthContext(ctx), &oauth2.Token{
-			RefreshToken: st.RefreshToken,
+			RefreshToken: origRefresh,
 			Expiry:       time.Unix(1, 0),
 		}).Token()
+		g.tokenMu.Lock()
+		// Re-check stored refresh token before deleting or overwriting so an
+		// in-flight refresh cannot clobber or delete a fresh sign-in from store().
+		curRaw, curErr := cs.Resolve(ctx, ref)
+		var curSt refreshState
+		stillSame := curErr == nil && curRaw != "" && json.Unmarshal([]byte(curRaw), &curSt) == nil && curSt.RefreshToken == origRefresh
+		if !stillSame {
+			g.tokenMu.Unlock()
+			continue
+		}
 		if err != nil {
 			var re *oauth2.RetrieveError
 			if errors.As(err, &re) {
@@ -538,17 +555,24 @@ func (g *githubSignIn) refreshDue(ctx context.Context) {
 					_ = cs.Delete(ref)
 				}
 			}
+			g.tokenMu.Unlock()
 			// anything else (offline, rate limit, a 5xx, an empty answer) keeps the
 			// refresh token and tries again at the next tick
 			continue
 		}
 		if tok.AccessToken == "" {
+			g.tokenMu.Unlock()
 			continue
 		}
 		if err := cs.Set(mcp.SecretRef(p.Server, strings.ToLower(tokenInput(p))), tok.AccessToken); err != nil {
+			g.tokenMu.Unlock()
 			continue
 		}
+		if tok.RefreshToken == "" {
+			tok.RefreshToken = origRefresh
+		}
 		g.saveRefresh(cs, p.Server, id, tok)
+		g.tokenMu.Unlock()
 		if _, err := svc.Update(p.Server, func(*mcp.Server) {}); err != nil { // reconnect with the new token
 			g.s.c.Log().Warn("catalog: reconnect after refresh", "server", p.Server, "err", err)
 		}
