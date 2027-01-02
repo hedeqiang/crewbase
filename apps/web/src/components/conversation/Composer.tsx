@@ -10,10 +10,11 @@ import { isComposing } from "../../ime";
 import { useSuggestionActivity } from "./useSuggestionActivity";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { lazyRetry } from "../../lib/chunks";
-import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { useSSH } from "../../lib/ssh";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
-import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
+import { detectSecrets } from "../../lib/secretDetect";
+import type { SecretGuardItem, StoreSecretsResult } from "../../lib/secretGuard";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
 import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, stopAgent, toast, toastError, topicKey, useDraft, useStore } from "../../store";
@@ -28,12 +29,13 @@ import { SlotIcon, runCommand, useSlot } from "../UISlots";
 import { shortPath, dirName } from "./util";
 import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
 import { ARENA_MIN, rememberArena } from "./arenaUtil";
-import { errMsg, rawErr } from "../../lib/errors";
+import { errMsg } from "../../lib/errors";
 
 const RunLocation = lazyRetry(() => import("./RunLocation"));
 const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
 const ArenaBar = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
 const SuggestHint = lazyRetry(() => import("./SuggestHint"));
+const SecretGuardDialog = lazyRetry(() => import("./SecretGuardDialog"));
 
 /** pastes this long (bytes) become a text attachment */
 const LONG_PASTE = 32 * 1024;
@@ -128,13 +130,26 @@ export function Composer({
   const setSending = (value: boolean) => updateComposer(key, (o) => ({ ...o, sending: value }));
   const setPicks = (change: (list: SlashPick[]) => SlashPick[], defs?: SlashItem["args"]) =>
     updateComposer(key, (o) => updatePicks(o, change(o.picks), defs));
-  // Secret paste/send guard: pauses sending when plaintext API keys are detected
-  // so the user can encrypt them into the vault and send safe references instead.
+  // Secret paste/send guard: pauses sending when high-confidence plaintext
+  // secrets are detected so the user can store them in Vault and send safe
+  // vault:crewbase/<name> references instead.
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const guardReqRef = useRef(0);
   const [secretGuard, setSecretGuard] = useState<{
+    key: string;
+    mode: "send" | "replace";
     steer: boolean;
-    items: (DetectedSecret & { name: string })[];
+    sourceText: string;
+    partialText?: string;
+    items: SecretGuardItem[];
+    existingNames: Set<string>;
+    canStore: boolean;
+    unavailableReason?: string;
     busy: boolean;
+    error?: string;
   } | null>(null);
+  const [pasteSecrets, setPasteSecrets] = useState(0);
   const draft = useDraft(key);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
@@ -187,17 +202,21 @@ export function Composer({
 
   useEffect(() => {
     ta.current?.focus();
+    guardReqRef.current++;
     setSlash(null);
     setMention(null);
     setSecretGuard(null);
+    setPasteSecrets(0);
   }, [key]);
 
   useEffect(() => {
     const focus = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== key) return;
+      guardReqRef.current++;
       setSlash(null);
       setMention(null);
       setSecretGuard(null);
+      setPasteSecrets(0);
       setTypedEnd(undefined);
       ta.current?.focus();
       requestAnimationFrame(() => {
@@ -243,7 +262,9 @@ export function Composer({
   }, [sessionId, key, agent.id, channel, thread]);
 
   const setDraft = (v: string) => {
+    guardReqRef.current++;
     setSecretGuard(null);
+    setPasteSecrets((prev) => (prev > 0 ? (v ? detectSecrets(v).length : 0) : 0));
     setTypedEnd(undefined);
     setDraftState(key, v);
   };
@@ -452,27 +473,81 @@ export function Composer({
     return addFiles(sessionId, agent.id, files);
   };
 
+  const openSecretGuard = async (sourceText: string, mode: "send" | "replace", steer: boolean): Promise<boolean> => {
+    const reqId = ++guardReqRef.current;
+    const targetKey = key;
+    const detected = detectSecrets(sourceText);
+    if (detected.length === 0) {
+      setPasteSecrets(0);
+      return false;
+    }
+    const isStale = () =>
+      guardReqRef.current !== reqId || keyRef.current !== targetKey || getState().drafts[targetKey] !== sourceText;
+    let canStore = manage;
+    let existingIds: string[] = [];
+    let unavailableReason: string | undefined;
+    if (manage) {
+      try {
+        const r = await API.vault();
+        existingIds = (r.items ?? []).map((it) => it.id);
+      } catch (e) {
+        canStore = false;
+        unavailableReason = errMsg(e);
+      }
+    }
+    if (isStale()) return true;
+    let prepareSecretGuardItems: (typeof import("../../lib/secretGuard"))["prepareSecretGuardItems"];
+    try {
+      ({ prepareSecretGuardItems } = await import("../../lib/secretGuard"));
+    } catch (e) {
+      if (!isStale()) toastError(e);
+      return true;
+    }
+    if (isStale()) return true;
+    const { items, existingNames } = prepareSecretGuardItems(sourceText, existingIds, canStore);
+    if (items.length === 0) {
+      setPasteSecrets(0);
+      return false;
+    }
+    setPasteSecrets(0);
+    setSecretGuard({
+      key: targetKey,
+      mode,
+      steer,
+      sourceText,
+      items,
+      existingNames,
+      canStore,
+      unavailableReason,
+      busy: false,
+    });
+    return true;
+  };
+
   /** While the agent works a message waits for the turn to end (排队);
    *  steer: it joins the running turn at its next step instead (插话). */
-  const send = async (steer = false, opts?: { overrideText?: string; bypassSecretCheck?: boolean }) => {
+  const send = async (steer = false, opts?: { overrideText?: string; baseDraft?: string; bypassSecretCheck?: boolean }) => {
     if (blocked) {
       toast(blocked);
       return;
     }
+    if (secretGuard && !opts?.bypassSecretCheck) return;
     const queue = !steer;
-    const text = (opts?.overrideText ?? draft).trim();
+    const rawText = opts?.overrideText ?? draft;
+    const expectedDraft = opts?.baseDraft ?? draft;
+    const text = rawText.trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
     const reply = getState().replyTo[key];
     const acknowledge = () => {
       const state = getState();
       const cur = state.drafts[key] ?? "";
-      if (cur === draft) {
+      if (cur === expectedDraft) {
         setDraft("");
         setMention(null);
         setSlash(null);
-      } else if (draft && cur.startsWith(draft)) {
+      } else if (expectedDraft && cur.startsWith(expectedDraft)) {
         // typed on while it was sending: keep only what came after
-        setDraft(cur.slice(draft.length).replace(/^\s+/, ""));
+        setDraft(cur.slice(expectedDraft.length).replace(/^\s+/, ""));
       }
       if (reply && state.replyTo[key] === reply) setReply(key, null);
       removeFiles(sessionId, ready.map((file) => file.id));
@@ -493,6 +568,7 @@ export function Composer({
         toast(t("arena.noExtras"));
         return;
       }
+      if (!opts?.bypassSecretCheck && (await openSecretGuard(rawText, "send", steer))) return;
       setSending(true);
       try {
         await ArenaAPI.start(sessionId, { text, models: arena, agent: channel ? undefined : agent.id });
@@ -510,27 +586,7 @@ export function Composer({
       toast(t("ch.ambiguous", { handle: plan.ambiguous }), "error");
       return;
     }
-    if (manage && !opts?.bypassSecretCheck && text) {
-      const detected = detectSecrets(text);
-      if (detected.length > 0) {
-        let existing = new Set<string>();
-        try {
-          const r = await API.vault();
-          existing = new Set((r.items ?? []).map((it) => it.id.replace(/^crewbase\//, "")));
-        } catch {
-          /* fall back to local uniqueness only */
-        }
-        if (getState().drafts[key] !== draft) return;
-        const used = new Set(existing);
-        const items = detected.map((d) => {
-          const name = uniqueName(d.suggestedName, used);
-          used.add(name);
-          return { ...d, name };
-        });
-        setSecretGuard({ steer, items, busy: false });
-        return;
-      }
-    }
+    if (!opts?.bypassSecretCheck && text && (await openSecretGuard(rawText, "send", steer))) return;
     for (const p of picks) {
       const need = p.kind === "prompt" ? (args[p.name] ?? []).find((a) => a.required && !p.args?.[a.name]?.trim()) : undefined;
       if (need) {
@@ -643,35 +699,65 @@ export function Composer({
     }
   };
 
-  const storeSecretsAndSend = async () => {
+  const cancelSecretGuard = () => {
     if (!secretGuard || secretGuard.busy) return;
-    setSecretGuard((g) => (g ? { ...g, busy: true } : null));
-    try {
-      const entries: { value: string; name: string }[] = [];
-      for (const item of secretGuard.items) {
-        const cleanName = normalizeSecretName(item.name || item.suggestedName);
-        try {
-          await API.addSecret(cleanName, item.value);
-        } catch (e) {
-          // If the user explicitly typed an existing vault name, replace it cleanly.
-          if (rawErr(e).toLowerCase().includes("already exists")) {
-            await API.replaceSecret("crewbase/" + cleanName, item.value);
-          } else {
-            throw e;
-          }
-        }
-        entries.push({ value: item.value, name: cleanName });
-      }
-      const sanitized = replaceSecretsWithRefs(draft.trim(), entries);
-      const steer = secretGuard.steer;
-      setSecretGuard(null);
-      toast(t("sec.guardSavedToast", { n: entries.length }));
-      if (getState().drafts[key] !== draft) return;
-      await send(steer, { overrideText: sanitized, bypassSecretCheck: true });
-    } catch (e) {
-      toast(t("sec.guardStoreFailed", { error: errMsg(e) }), "error");
-      setSecretGuard((g) => (g ? { ...g, busy: false } : null));
+    guardReqRef.current++;
+    if (
+      secretGuard.key === keyRef.current &&
+      secretGuard.partialText &&
+      getState().drafts[secretGuard.key] === secretGuard.sourceText
+    ) {
+      setDraftState(secretGuard.key, secretGuard.partialText);
     }
+    setSecretGuard(null);
+    requestAnimationFrame(() => ta.current?.focus());
+  };
+
+  const storeSecretsAndSend = async () => {
+    if (!secretGuard || secretGuard.busy || secretGuard.key !== keyRef.current) return;
+    const guard = secretGuard;
+    const reqId = ++guardReqRef.current;
+    setSecretGuard((g) => (g && g.key === guard.key ? { ...g, busy: true, error: undefined } : g));
+    let res: StoreSecretsResult;
+    try {
+      const { storeAndReplaceSecrets } = await import("../../lib/secretGuard");
+      res = await storeAndReplaceSecrets(
+        guard.sourceText,
+        guard.items,
+        { addSecret: API.addSecret, replaceSecret: API.replaceSecret },
+        { overwriteAllowed: guard.existingNames, formatError: errMsg },
+      );
+    } catch (e) {
+      if (guardReqRef.current !== reqId || keyRef.current !== guard.key) return;
+      const message = t("sec.guardStoreFailed", { error: errMsg(e) });
+      toast(message, "error");
+      setSecretGuard((g) => (g && g.key === guard.key ? { ...g, busy: false, error: message } : g));
+      return;
+    }
+    if (guardReqRef.current !== reqId || keyRef.current !== guard.key) return;
+    if (!res.ok) {
+      const message = t("sec.guardStoreFailed", { error: res.error ?? "" });
+      toast(message, "error");
+      setSecretGuard((g) =>
+        g && g.key === guard.key
+          ? { ...g, busy: false, items: res.items, partialText: res.text, error: message }
+          : g,
+      );
+      return;
+    }
+    const sanitized = res.text;
+    const totalStored = res.items.filter((it) => it.checked && it.saved).length;
+    setSecretGuard(null);
+    setPasteSecrets(0);
+    if (getState().drafts[guard.key] !== guard.sourceText) return;
+    setDraftState(guard.key, sanitized);
+    if (guard.mode === "replace") {
+      toast(t("sec.guardReplacedToast", { n: totalStored }));
+      requestAnimationFrame(() => ta.current?.focus());
+      return;
+    }
+    toast(t("sec.guardSavedToast", { n: totalStored }));
+    await send(guard.steer, { overrideText: sanitized, baseDraft: sanitized, bypassSecretCheck: true });
   };
 
   const confirmHost = async () => {
@@ -789,72 +875,31 @@ export function Composer({
         </div>
       )}
       {secretGuard && (
-        <div className="secbar" role="region" aria-label={t("sec.guardTitle", { n: secretGuard.items.length })}>
-          <div className="secbar-head">
-            <KeyRound size={15} />
-            <div className="secbar-txt">
-              <b>{t("sec.guardTitle", { n: secretGuard.items.length })}</b>
-              <p>{t("sec.guardDesc")}</p>
-            </div>
-            <button
-              type="button"
-              className="ix"
-              aria-label={t("common.close")}
-              disabled={secretGuard.busy}
-              onClick={() => setSecretGuard(null)}
-            >
-              <X size={14} />
-            </button>
-          </div>
-          <div className="secbar-list">
-            {secretGuard.items.map((it, idx) => (
-              <div key={it.value} className="secbar-row">
-                <code className="secbar-mask">{it.masked}</code>
-                <span className="secbar-arrow">→</span>
-                <div className="elsec-namebox">
-                  <span className="elsec-pre">vault:crewbase/</span>
-                  <input
-                    className="fi mono elsec-namein"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={64}
-                    disabled={secretGuard.busy}
-                    value={it.name}
-                    onChange={(e) =>
-                      setSecretGuard((g) =>
-                        g
-                          ? {
-                              ...g,
-                              items: g.items.map((x, j) => (j === idx ? { ...x, name: e.target.value } : x)),
-                            }
-                          : null,
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="secbar-acts">
-            <button className="btn pri sm" type="button" disabled={secretGuard.busy} onClick={() => void storeSecretsAndSend()}>
-              <Lock size={13} />
-              {t("sec.guardStoreSend")}
-            </button>
-            <button
-              className="btn ghost sm"
-              type="button"
-              disabled={secretGuard.busy}
-              onClick={() => {
-                const steer = secretGuard.steer;
-                setSecretGuard(null);
-                void send(steer, { bypassSecretCheck: true });
-              }}
-            >
-              {t("sec.guardSendRaw")}
-            </button>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <SecretGuardDialog
+            items={secretGuard.items}
+            existingNames={secretGuard.existingNames}
+            canStore={secretGuard.canStore}
+            unavailableReason={secretGuard.unavailableReason}
+            mode={secretGuard.mode}
+            busy={secretGuard.busy}
+            error={secretGuard.error}
+            onChangeItems={(updater) => setSecretGuard((g) => (g ? { ...g, items: updater(g.items), error: undefined } : null))}
+            onStore={() => void storeSecretsAndSend()}
+            onSendRaw={() => {
+              if (!secretGuard || secretGuard.busy || secretGuard.key !== keyRef.current) return;
+              const { key: guardKey, steer, sourceText, partialText } = secretGuard;
+              guardReqRef.current++;
+              const toSend = partialText ?? sourceText;
+              setSecretGuard(null);
+              setPasteSecrets(0);
+              if (getState().drafts[guardKey] !== sourceText) return;
+              if (partialText) setDraftState(guardKey, partialText);
+              void send(steer, { overrideText: toSend, baseDraft: partialText ?? sourceText, bypassSecretCheck: true });
+            }}
+            onCancel={cancelSecretGuard}
+          />
+        </Suspense>
       )}
       {noModels && !archived && !thread && (
         <div className="confirmbar nomodel">
@@ -1005,6 +1050,15 @@ export function Composer({
             if (!channel && text.length * 3 >= LONG_PASTE && new Blob([text]).size >= LONG_PASTE) {
               e.preventDefault();
               if (attach([pastedFile(text)])) toast(t("att.longPaste", { size: fmtKB(text) }));
+              return;
+            }
+            if (text) {
+              const el = e.currentTarget;
+              const start = el.selectionStart ?? draft.length;
+              const end = el.selectionEnd ?? draft.length;
+              const nextDraft = draft.slice(0, start) + text + draft.slice(end);
+              const found = detectSecrets(nextDraft);
+              if (found.length > 0) setPasteSecrets(found.length);
             }
           }}
           onKeyDown={(e) => {
@@ -1292,6 +1346,31 @@ export function Composer({
         {plain && /https?:\/\/\S/.test(draft) && (
           <div className="cfoot">
             <span className="small muted cnote">{t("chat.plainNoLinks")}</span>
+          </div>
+        )}
+        {pasteSecrets > 0 && draft.trim() && (
+          <div className="cfoot sec-hint" role="status">
+            <span className="cnote">
+              <KeyRound size={13} aria-hidden="true" />
+              {t(manage ? "sec.pasteHint" : "sec.pasteHintNoVault", { n: pasteSecrets })}
+            </span>
+            {manage && (
+              <button
+                type="button"
+                className="linkbtn"
+                onClick={() => void openSecretGuard(draft, "replace", false)}
+              >
+                {t("sec.pasteStoreNow")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ix"
+              aria-label={t("common.close")}
+              onClick={() => setPasteSecrets(0)}
+            >
+              <X size={13} />
+            </button>
           </div>
         )}
       </form>

@@ -15,7 +15,7 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardList, Externa
 import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitQuestion, type ElicitSchema } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-import { normalizeSecretName } from "../secretDetect";
+import { normalizeSecretName } from "../lib/secretDetect";
 import { canApprove, refreshApprovals, toast, useStore } from "../store";
 import { errMsg } from "../lib/errors";
 
