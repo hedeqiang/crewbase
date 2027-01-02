@@ -9,8 +9,9 @@
 
 import { getLang } from "./i18n";
 import { apiFetch } from "./tunnel";
-import { getToken } from "./api";
 import { errName } from "./lib/errors";
+import { cloudVoice, dictationSupported, hasCloudVoice, primeVoice, speakSupported, voiceAuthHeaders } from "./voiceSupport";
+export { cloudVoice, dictationSupported, primeVoice, speakSupported };
 
 type Rec = {
   lang: string;
@@ -29,33 +30,6 @@ type RecResultEvent = { resultIndex: number; results: ArrayLike<{ isFinal: boole
 function ctor(): (new () => Rec) | null {
   const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
-
-// ---------------------------------------------------------------- cloud
-
-let cloud = false;
-let checked = 0;
-
-/** Refreshes whether cloud speech is available (at most once a minute). */
-export async function primeVoice(force = false): Promise<boolean> {
-  if (!force && Date.now() - checked < 60_000) return cloud;
-  checked = Date.now();
-  try {
-    const res = await apiFetch("/api/voice", { headers: authHeaders() });
-    cloud = res.ok && !!(await res.json())?.cloud;
-  } catch {
-    cloud = false;
-  }
-  return cloud;
-}
-
-export function cloudVoice(): boolean {
-  return cloud && !!navigator.mediaDevices?.getUserMedia;
-}
-
-function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const tok = getToken();
-  return tok ? { ...extra, Authorization: `Bearer ${tok}` } : extra;
 }
 
 async function apiError(res: Response): Promise<string> {
@@ -153,7 +127,7 @@ function cloudDictate(onText: (final: string, interim: string) => void, onEnd: (
       }
       onText("", "…");
       const wav = encodeWav(resample(all, rate));
-      apiFetch("/api/voice/transcribe", { method: "POST", headers: authHeaders({ "Content-Type": "audio/wav" }), body: wav })
+      apiFetch("/api/voice/transcribe", { method: "POST", headers: voiceAuthHeaders({ "Content-Type": "audio/wav" }), body: wav })
         .then(async (res) => {
           if (!res.ok) throw new Error(await apiError(res));
           const text = String((await res.json())?.text ?? "").trim();
@@ -171,10 +145,6 @@ function cloudDictate(onText: (final: string, interim: string) => void, onEnd: (
 }
 
 // ---------------------------------------------------------------- dictation
-
-export function dictationSupported(): boolean {
-  return cloudVoice() || !!ctor();
-}
 
 export function speechLang(): string {
   return getLang() === "en" ? "en-US" : "zh-CN";
@@ -233,10 +203,6 @@ export function dictate(onText: (final: string, interim: string) => void, onEnd:
 
 // ---------------------------------------------------------------- read aloud
 
-export function speakSupported(): boolean {
-  return cloud || "speechSynthesis" in window;
-}
-
 let speakingId: string | null = null;
 let stopCurrent: (() => void) | null = null;
 
@@ -290,7 +256,7 @@ export function speak(id: string, text: string, onDone: () => void) {
   }
   const plain = plainForSpeech(text);
   speakingId = id;
-  if (!cloud) {
+  if (!hasCloudVoice()) {
     browserSpeak(id, plain, onDone);
     return;
   }
@@ -313,7 +279,7 @@ export function speak(id: string, text: string, onDone: () => void) {
   };
   apiFetch("/api/voice/speak", {
     method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
+    headers: voiceAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ text: plain }),
     signal: ctl.signal,
   })

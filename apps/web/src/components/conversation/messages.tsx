@@ -10,12 +10,12 @@ import { isComposing } from "../../ime";
 import { followReply } from "../../lib/replyReader";
 import { imSender } from "../../lib/imSessions";
 import { desktop, mobile, type AgentView } from "../../api";
-import { UsedCmds } from "../SlashMenu";
+import { UsedCmds } from "../SlashLite";
 import { t, uiLocale } from "../../i18n";
 import { channelEmails, channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
 import { getState, myName, openDesk, toast, toastError, useStore, useStream } from "../../store";
-import { speak, speaking, speakSupported } from "../../voice";
+import { speakSupported } from "../../voiceSupport";
 import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
@@ -31,7 +31,6 @@ import { turnView } from "./turnView";
 import { RetryButton } from "./other";
 import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
-import { ChatQueryResults } from "./ChatQueryResults";
 import { TopicCtx, useTopicInfo } from "./topicCard";
 import { LiveThought, Segment, ThoughtRow, thoughtMs } from "./timeline";
 import { splitStarters, Starters } from "./other";
@@ -40,6 +39,7 @@ import { SkillDraftBtn, SkillDraftSlot } from "./skillDraft";
 import { LibrarySources } from "./LibrarySources";
 import { TurnTrace } from "./TurnTrace";
 
+const ChatQueryResults = lazyRetry(() => import("./ChatQueryResults").then((m) => ({ default: m.ChatQueryResults })));
 const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
 const ArtifactCard = lazyRetry(() => import("../ArtifactCard").then((m) => ({ default: m.ArtifactCard })));
 const PageCard = lazyRetry(() => import("../PageCard").then((m) => ({ default: m.PageCard })));
@@ -291,7 +291,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const submit = async () => {
     if (!acts || !draft.trim() || busy || !acts.idle) return;
     setBusy(true);
-    const ok = await acts.resend(it.seq, draft);
+    const ok = await acts.resend(it.seq, draft, setDraft);
     setBusy(false);
     if (ok) setEditing(false);
   };
@@ -502,8 +502,12 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold, meet
           aria-label={reading ? t("voice.stop") : t("voice.read")}
           title={reading ? t("voice.stop") : t("voice.read")}
           onClick={() => {
-            setReading(!speaking(it.id));
-            speak(it.id, it.text, () => setReading(false));
+            void import("../../voice")
+              .then(({ speak, speaking }) => {
+                setReading(!speaking(it.id));
+                speak(it.id, it.text, () => setReading(false));
+              })
+              .catch(() => setReading(false));
           }}
         >
           {reading ? <Square size={16} strokeWidth={0} fill="currentColor" /> : <ReadAloud size={18} strokeWidth={1.8} />}
@@ -711,7 +715,9 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               fold={i > foldAfter}
               extra={
                 hoistDsCards && p.it.id === answer?.id ? (
-                  <ChatQueryResults cards={dsCards} defaultQuestion={p.it.asked} />
+                  <Suspense fallback={null}>
+                    <ChatQueryResults cards={dsCards} defaultQuestion={p.it.asked} />
+                  </Suspense>
                 ) : null
               }
             />

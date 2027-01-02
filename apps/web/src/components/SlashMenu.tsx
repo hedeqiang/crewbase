@@ -5,32 +5,13 @@
 // `use`; what they stand for is filled in when the turn starts
 // (agentloop.ResolveUse). "/name" typed in IM picks a skill the same way.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { BookOpen, ClipboardList, MessageSquareQuote, Plug, Wrench, X } from "lucide-react";
 import { API, type PromptInfo, type SlashPick } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-
-export interface SlashItem {
-  key: string;
-  kind: "skill" | "prompt" | "tools" | "cmd";
-  /** what is typed after / to find it */
-  name: string;
-  /** sent as the pick's name when it differs from name ("server/prompt") */
-  ref?: string;
-  desc?: string;
-  icon?: ReactNode;
-  hint?: string;
-  run?: () => void;
-  args?: PromptInfo["args"];
-}
-
-/** The query when the message starts with "/" and the caret is still in
- *  that first word ("/rel" → "rel"); null otherwise. */
-export function slashAt(text: string, caret: number): string | null {
-  const m = /^\/([^\s/]*)$/u.exec(text.slice(0, caret));
-  return m ? m[1] : null;
-}
+import { slashAt, UsedCmds, type SlashItem, type SlashNavHandle } from "./SlashLite";
+export { slashAt, UsedCmds, type SlashItem, type SlashNavHandle };
 
 type Group = { name: string; count: number; summary: string; installed?: boolean };
 type Avail = { skills: { name: string; description?: string }[]; prompts: PromptInfo[]; tools: Group[] };
@@ -195,6 +176,71 @@ const pickIcon = (kind: string, size: number) =>
   kind === "skill" ? <BookOpen size={size} /> : kind === "prompt" ? <MessageSquareQuote size={size} /> : kind === "plan" ? <ClipboardList size={size} /> : <Wrench size={size} />;
 const pickLabel = (p: { kind: string; name: string }) => (p.kind === "prompt" ? p.name.slice(p.name.indexOf("/") + 1) : p.name);
 
+/** Self-contained lazy-loadable slash menu host wired to composer keyboard navigation. */
+export function SlashMenuPanel({
+  agentId,
+  query,
+  commands,
+  picks,
+  forWho,
+  empty,
+  onPick,
+  navRef,
+}: {
+  agentId: string;
+  query: string;
+  commands: SlashItem[];
+  picks: SlashPick[];
+  forWho?: string;
+  empty: ReactNode;
+  onPick: (it: SlashItem, pick: SlashPick | null) => void;
+  navRef: Ref<SlashNavHandle>;
+}) {
+  const sources = useSlashSources(agentId, true);
+  const [sel, setSel] = useState(0);
+  useEffect(() => {
+    setSel(0);
+  }, [query]);
+  const items = useMemo(
+    () =>
+      shownOrder(
+        filterSlash([...skillItems(sources), ...promptItems(sources), ...commands, ...toolItems(sources)], query)
+          .filter((it) => !picks.some((p) => it.key === p.kind + ":" + p.name))
+          .slice(0, 40),
+      ),
+    [sources, commands, query, picks],
+  );
+  useImperativeHandle(
+    navRef,
+    () => ({
+      move(delta: number) {
+        const n = items.length;
+        if (n > 0) setSel((i) => (i + (delta > 0 ? 1 : n - 1)) % n);
+      },
+      accept() {
+        const n = items.length;
+        if (n <= 0) return false;
+        const chosen = items[sel % n];
+        onPick(chosen, pickOf(chosen));
+        return true;
+      },
+    }),
+    [items, sel, onPick],
+  );
+  return (
+    <SlashMenu
+      items={items}
+      query={query}
+      forWho={forWho}
+      sel={items.length ? sel % items.length : 0}
+      loading={!sources}
+      onHover={setSel}
+      onPick={(it) => onPick(it, pickOf(it))}
+      empty={empty}
+    />
+  );
+}
+
 /** The picks for the next message, above the box; a prompt template
  *  asks for its arguments here. */
 export function PickChips({ picks, argsOf, onRemove, onArgs, missing }: { picks: SlashPick[]; argsOf: (p: SlashPick) => PromptInfo["args"]; onRemove: (p: SlashPick) => void; onArgs: (p: SlashPick, args: Record<string, string>) => void; missing?: string | null }) {
@@ -247,19 +293,3 @@ export function PickChips({ picks, argsOf, onRemove, onArgs, missing }: { picks:
 }
 
 /** On a sent message: what was picked for it. */
-/** The commands a message used (/skill, /tools, a prompt), at the start of
- *  its bubble as they were typed: one token each, no chip outside it. */
-export function UsedCmds({ use }: { use?: { kind: string; name: string }[] }) {
-  if (!use?.length) return null;
-  const tip = (u: { kind: string; name: string }) =>
-    u.kind === "skill" ? t("slash.usedSkill", { name: u.name }) : u.kind === "prompt" ? t("slash.usedPrompt", { name: u.name }) : u.kind === "plan" ? t("slash.usedPlan") : t("slash.usedTools", { name: u.name });
-  return (
-    <>
-      {use.map((u) => (
-        <span key={u.kind + u.name} className="bubcmd" title={tip(u)}>
-          /{pickLabel(u)}
-        </span>
-      ))}{" "}
-    </>
-  );
-}

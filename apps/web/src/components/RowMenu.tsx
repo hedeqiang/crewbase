@@ -1,7 +1,7 @@
-import { ListChecks, Settings2, Archive, ArrowUpToLine, Workflow, Bot, Check, Eraser, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ListChecks, Settings2, Archive, ArrowUpToLine, Workflow, Bot, Check, Eraser, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, Pencil, Trash2 } from "lucide-react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { API, type AgentView, type SessionMeta } from "../api";
+import { API, type AgentView } from "../api";
 import { getLang, t } from "../i18n";
 import { api } from "../api/client";
 import { isComposing } from "../ime";
@@ -13,12 +13,13 @@ import { confirmDialog } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { menuArrowKey } from "./Popover";
 import { errCode, errMsg } from "../lib/errors";
+import { attachRowMenuHost, type RowMenuTarget } from "./RowMenuTrigger";
 
 import { lazyRetry } from "../lib/chunks";
 
 const PrimaryPanel = lazyRetry(() => import("./PrimaryPanel"));
 
-type Target = { kind: "agent"; agent: AgentView } | { kind: "channel"; meta: SessionMeta } | { kind: "folder"; name: string };
+type Target = RowMenuTarget;
 
 interface Open {
   x: number;
@@ -26,41 +27,8 @@ interface Open {
   target: Target;
 }
 
-let opener: ((o: Open) => void) | null = null;
-let creator: (() => void) | null = null;
-
-/** Opens the 新建文件夹 dialog (list ＋ menu). */
-export function openNewFolder() {
-  creator?.();
-}
-
-/** Opens the row menu for a target at the pointer (right click) or below an
- *  element (the ⋯ button, keyboard). */
-export function openRowMenu(e: MouseEvent, target: Target) {
-  e.preventDefault();
-  e.stopPropagation();
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const fromButton = e.type === "click";
-  opener?.({ x: fromButton ? r.right - 4 : e.clientX, y: fromButton ? r.bottom + 4 : e.clientY, target });
-}
-
-/** The ⋯ button shown on hover at the end of a list row. */
-export function RowMenuButton({ target }: { target: Target }) {
-  return (
-    <button
-      type="button"
-      className="rowmore"
-      aria-label={t("rm.more")}
-      title={t("rm.more")}
-      onClick={(e) => openRowMenu(e, target)}
-    >
-      <MoreHorizontal size={15} />
-    </button>
-  );
-}
-
-/** Mounted once (in the session list): the menu and its small dialogs. */
-export function RowMenuHost() {
+/** Lazy-loaded host mounted on first row-menu / folder-dialog interaction. */
+export function RowMenuHostImpl() {
   const [panel, setPanel] = useState<"overview" | "settings" | null>(null);
   const primary = useStore((s) => panel ? Object.values(s.agents).find((a) => a.primary) : undefined);
   const desktopTier = useStore((s) => s.tier === "desktop");
@@ -82,17 +50,16 @@ export function RowMenuHost() {
   }, []);
 
   useEffect(() => {
-    opener = (o) => {
-      from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setOpen(o);
-    };
-    creator = () => setDialog({ kind: "create", target: { kind: "folder", name: "" } });
-    adder = (folder) => setDialog({ kind: "add", target: { kind: "folder", name: folder } });
-    return () => {
-      opener = null;
-      creator = null;
-      adder = null;
-    };
+    return attachRowMenuHost((req) => {
+      if (req.kind === "menu") {
+        from.current = req.from;
+        setOpen({ x: req.x, y: req.y, target: req.target });
+      } else if (req.kind === "create") {
+        setDialog({ kind: "create", target: { kind: "folder", name: "" } });
+      } else {
+        setDialog({ kind: "add", target: { kind: "folder", name: req.folder } });
+      }
+    });
   }, []);
   useEffect(() => {
     if (!open) return;
@@ -247,12 +214,6 @@ function nameOf(tg: Target) {
 }
 
 type DialogKind = "rename" | "move" | "delete" | "create" | "add";
-
-/** Opens a folder's 「添加已有…」 picker. */
-export function openAddToFolder(folder: string) {
-  adder?.(folder);
-}
-let adder: ((folder: string) => void) | null = null;
 
 /** 把已有的 Agent / 频道 / 对话放进文件夹: tick several, move them at once. */
 function AddToFolder({ folder, onClose }: { folder: string; onClose: () => void }) {
