@@ -618,7 +618,7 @@ type DelegateArgs struct {
 
 // formatResult renders a sub-agent's result for the model, bounding large
 // outputs with head+tail truncation and session-scoped spill-to-disk.
-func formatResult(call tools.Call, res subagent.Result, err error, maxBytes int) tools.Result {
+func formatResult(ctx context.Context, call tools.Call, res subagent.Result, err error, maxBytes int) tools.Result {
 	if err != nil {
 		return tools.Result{Content: "delegation failed: " + err.Error(), IsError: true, Data: res}
 	}
@@ -631,7 +631,7 @@ func formatResult(call tools.Call, res subagent.Result, err error, maxBytes int)
 		data, _ := json.Marshal(h)
 		suffix = "\n[handoff] " + string(data)
 	}
-	clipped, _, _ := toolsbasic.ClipOutput(call, "delegate", res.Output, maxBytes)
+	clipped, _, _ := toolsbasic.ClipOutputContext(ctx, call, "delegate", res.Output, maxBytes)
 	if res.StopReason != subagent.StopCompleted {
 		msg := "sub-agent " + res.StopReason
 		if res.Diagnostic != "" {
@@ -728,10 +728,10 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 					return tools.Errorf("invalid task_id"), nil
 				}
 				if a.Background {
-					return bg.start(call, a, req), nil
+					return bg.start(ctx, call, a, req), nil
 				}
 				res, err := svc.Spawn(ctx, a.Provider, req)
-				return formatResult(call, res, err, toolsbasic.DefaultMaxResultBytes), nil
+				return formatResult(ctx, call, res, err, toolsbasic.DefaultMaxResultBytes), nil
 			},
 		})
 		return nil
@@ -752,13 +752,14 @@ type background struct {
 	running map[string]context.CancelFunc // id → cancel (id = parent + "/" + n)
 }
 
-func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request) tools.Result {
+func (b *background) start(callCtx context.Context, call tools.Call, a DelegateArgs, req subagent.Request) tools.Result {
 	b.mu.Lock()
 	b.seq++
 	id := fmt.Sprintf("d%d", b.seq)
 	ctx, cancel := context.WithCancel(context.Background())
 	b.running[call.Agent+"/"+id] = cancel
 	b.mu.Unlock()
+	localModel := agentloop.IsLocalModel(callCtx)
 	who := a.Agent
 	if who == "" {
 		who = "a sub-agent"
@@ -781,12 +782,13 @@ func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request
 		if !ok {
 			return
 		}
-		r := formatResult(call, res, err, 12000)
+		scrubCtx := redact.WithService(b.c, agentloop.WithLocalModel(host, localModel))
+		r := formatResult(scrubCtx, call, res, err, 12000)
 		status := "completed"
 		if r.IsError {
 			status = "failed"
 		}
-		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, redact.Redact(r.Content))
+		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, redact.ScrubToolOutput(scrubCtx, r.Content))
 		_, _ = parent.Enqueue(agent.Input{Session: session, Thread: call.Thread, Text: text, From: "delegation", Tag: "delegation:" + id})
 	})
 	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+

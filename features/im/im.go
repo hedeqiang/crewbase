@@ -37,6 +37,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -348,6 +349,34 @@ func (g *Gateway) AddSecret(v string) {
 	}
 }
 
+// scrubOutboundKnown scrubs exact known Vault/credential secrets (plus this
+// gateway's own resolved tokens) from outbound IM text without applying broad
+// regex patterns, so code examples and placeholder keys are never mangled.
+func (g *Gateway) scrubOutboundKnown(s string) string {
+	if s == "" {
+		return s
+	}
+	if svc, ok := kernel.Lookup[*redact.Service](g.c, redact.ServiceKey); ok {
+		s = svc.ScrubKnown(s)
+	} else if cs, ok := kernel.Lookup[*credentials.Service](g.c, credentials.ServiceKey); ok {
+		s = redact.WithKnown(s, cs.Secrets())
+	}
+	g.mu.Lock()
+	secs := append([]string(nil), g.secrets...)
+	g.mu.Unlock()
+	if len(secs) > 0 {
+		s = redact.WithKnown(s, secs)
+	}
+	return s
+}
+
+func (g *Gateway) scrubOutboundMessage(m Message) Message {
+	m.Title = g.scrubOutboundKnown(m.Title)
+	m.Body = g.scrubOutboundKnown(m.Body)
+	m.Footer = g.scrubOutboundKnown(m.Footer)
+	return m
+}
+
 // Scrub replaces every known secret in s.
 func (g *Gateway) Scrub(s string) string {
 	g.mu.Lock()
@@ -497,6 +526,7 @@ func (g *Gateway) postChecked(ctx context.Context, m Message, check func() error
 			return Ref{}, err
 		}
 	}
+	m = g.scrubOutboundMessage(m)
 	writeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ref, err := g.t.Post(writeCtx, m)
@@ -520,6 +550,7 @@ func (g *Gateway) edit(ctx context.Context, ref Ref, m Message, review *approval
 	if review != nil && !g.approvable(*review) {
 		m = Message{Title: "审批已失效", Body: "请在桌面查看审批。"}
 	}
+	m = g.scrubOutboundMessage(m)
 	return g.ScrubErr(g.t.Edit(ctx, ref, m))
 }
 

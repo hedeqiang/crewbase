@@ -148,7 +148,7 @@ func (b *basic) globTool() *tools.Tool {
 			if total > len(hits) {
 				fmt.Fprintf(&sb, "…[%d more matching files omitted; refine pattern or raise limit]\n", total-len(hits))
 			}
-			out, _ := b.clipFor(call, "glob_files", sb.String())
+			out, _ := b.clipFor(ctx, call, "glob_files", sb.String())
 			return tools.Text(out), nil
 		},
 	}
@@ -387,7 +387,7 @@ func (b *basic) grepTool() *tools.Tool {
 			if truncated {
 				fmt.Fprintf(&sb, "…[truncated at %d matches across %d files; narrow path or pattern]\n", matchedCount, filesMatched)
 			}
-			out, _ := b.clipFor(call, "grep_search", sb.String())
+			out, _ := b.clipFor(ctx, call, "grep_search", sb.String())
 			return tools.Text(out), nil
 		},
 	}

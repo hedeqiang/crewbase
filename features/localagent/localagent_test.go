@@ -259,6 +259,10 @@ func TestPassiveConfigCleanEnvAndErrorScrubbing(t *testing.T) {
 
 func TestFakeAntigravityACPProtocol(t *testing.T) {
 	rig := newTestRig(t)
+	creds := kernel.Use[*credentials.Service](rig.h.Root(), credentials.ServiceKey)
+	if err := creds.Set("vault:crewbase/agy_test_secret", "sk-agysecret1234567890abcdef"); err != nil {
+		t.Fatal(err)
+	}
 	proj := filepath.Join(t.TempDir(), "agy-proj")
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		t.Fatal(err)

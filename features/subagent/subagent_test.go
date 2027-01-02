@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	capsub "github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -17,6 +18,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/subagent"
 	"github.com/hedeqiang/crewbase/features/taskboard"
@@ -587,5 +589,50 @@ func TestBackgroundDelegateRedactsSecretAcrossBoundary(t *testing.T) {
 	}
 	if !strings.Contains(q[0].Text, "[redacted]") {
 		t.Fatalf("expected [redacted] in background delegation result: %s", q[0].Text)
+	}
+}
+
+func TestBackgroundDelegateLayeredPolicyLocalSkipsRegexKeepsVault(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newEnv(t, nil, credentials.Plugin, redact.Plugin)
+	creds := kernel.Use[*credentials.Service](e.h.Root(), credentials.ServiceKey)
+	const (
+		vaultSecret = "bg-delegate-real-vault-secret-888"
+		exampleTok  = "sk-proj-examplelocaldelegate123456"
+	)
+	creds.Set("mem:bg_vault", vaultSecret)
+
+	lead, _ := e.agents.Create(agent.Spec{Name: "LeadLocal"})
+	ss, _ := lead.Session()
+	lead.Pause()
+
+	output := "header\nvault=" + vaultSecret + "\nexample=" + exampleTok + "\n" + strings.Repeat("padding line\n", 1200)
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, output)}, nil
+	}
+	b, _ := json.Marshal(map[string]any{"task": "bg local task", "background": true})
+	localCtx := agentloop.WithLocalModel(t.Context(), true)
+	res := e.tools.Run(localCtx, e.h.Root(), tools.Call{
+		ID: "delegate-bg-local", Name: "delegate", Session: ss, Agent: lead.ID(), Workspace: lead.Workspace(), Args: b,
+	}).Result
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(lead.Queue()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	q := lead.Queue()
+	if len(q) != 1 {
+		t.Fatalf("expected 1 queued background delegation result, got %d", len(q))
+	}
+	if strings.Contains(q[0].Text, vaultSecret) {
+		t.Fatalf("known vault secret leaked into local background delegation result: %s", q[0].Text)
+	}
+	if !strings.Contains(q[0].Text, "[redacted]") {
+		t.Fatalf("expected [redacted] for known vault secret: %s", q[0].Text)
+	}
+	if !strings.Contains(q[0].Text, exampleTok) {
+		t.Fatalf("expected non-vault example token preserved on local model: %s", q[0].Text)
 	}
 }

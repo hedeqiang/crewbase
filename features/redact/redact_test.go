@@ -119,10 +119,24 @@ func TestDiagnosticCap(t *testing.T) {
 
 func setup(t *testing.T) (*kernel.Host, *tools.Registry, *session.Session, *credentials.Service) {
 	t.Helper()
+	return setupWithConfig(t, nil)
+}
+
+func setupWithConfig(t *testing.T, redactCfg map[string]any) (*kernel.Host, *tools.Registry, *session.Session, *credentials.Service) {
+	t.Helper()
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
-	for _, s := range []kernel.Spec{session.Plugin, tools.Plugin, approval.Plugin, redact.Plugin, credentials.Plugin} {
-		if _, err := h.Load(s, kernel.LoadOptions{}); err != nil {
+	for _, item := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{redact.Plugin, redactCfg},
+		{credentials.Plugin, nil},
+	} {
+		if _, err := h.Load(item.s, kernel.LoadOptions{Config: item.cfg}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -316,148 +330,248 @@ func TestSecretSpanningResponsePhases(t *testing.T) {
 }
 
 func TestStreamPEMAcrossChunks(t *testing.T) {
-	h, _, _, _ := setup(t)
-	collect := func(chunks []llm.Chunk) []llm.Chunk {
-		t.Helper()
+	// With default config (RedactStreamPatterns=false), example PEM keys in
+	// model output are NOT mangled.
+	t.Run("default_passes_example_pem_untouched", func(t *testing.T) {
+		h, _, _, _ := setup(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		chunks := []llm.Chunk{
+			{Type: "text", Text: "Example PEM:\n-----BEGIN RSA PR"},
+			{Type: "text", Text: "IVATE KEY-----\nMIIEowIBAAKCAQEAexample\n-----END RSA PRIVATE KEY-----\nDone."},
+			{Type: "done"},
+		}
+		var sb strings.Builder
+		for _, ch := range chunks {
+			out, err := llm.StreamChunk.Run(h, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Type == "text" {
+				sb.WriteString(out.Text)
+			}
+		}
+		want := "Example PEM:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAexample\n-----END RSA PRIVATE KEY-----\nDone."
+		if sb.String() != want {
+			t.Fatalf("default stream mangled example PEM: got %q want %q", sb.String(), want)
+		}
+	})
+
+	// When RedactStreamPatterns is explicitly enabled for compliance mode,
+	// multi-chunk PEM private keys are fully scrubbed across chunk boundaries.
+	t.Run("opt_in_stream_patterns_redacts_pem", func(t *testing.T) {
+		h, _, _, _ := setupWithConfig(t, map[string]any{"redactStreamPatterns": true})
+		collect := func(chunks []llm.Chunk) []llm.Chunk {
+			t.Helper()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var emitted []llm.Chunk
+			sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+				emitted = append(emitted, c)
+				return c, nil
+			}
+			for _, ch := range chunks {
+				if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return emitted
+		}
+
+		// 1. Multi-chunk PEM with split BEGIN header, multi-chunk Base64 body, and split END footer.
+		emitted := collect([]llm.Chunk{
+			{Type: "text", Text: "Here is the key:\n-----BEGIN RSA PR"},
+			{Type: "text", Text: "IVATE KEY-----\nMIIEowIBAAKCAQEA"},
+			{Type: "text", Text: "SuperSecretBase64BodyChunk1\nBodyChunk2"},
+			{Type: "text", Text: "\n-----END RSA PRI"},
+			{Type: "text", Text: "VATE KEY-----\nAll done."},
+			{Type: "done"},
+		})
+		var sb strings.Builder
+		for _, c := range emitted {
+			if c.Type == "text" {
+				sb.WriteString(c.Text)
+			}
+			if strings.Contains(c.Text, "MIIEow") || strings.Contains(c.Text, "SuperSecretBase64BodyChunk1") || strings.Contains(c.Text, "BodyChunk2") {
+				t.Fatalf("PEM body leaked in chunk: %+v", c)
+			}
+		}
+		if got, want := sb.String(), "Here is the key:\n[redacted]\nAll done."; got != want {
+			t.Fatalf("stream PEM joined = %q, want %q", got, want)
+		}
+
+		// 2. BEGIN header split inside its trailing dashes ("----" + "-").
+		emitted = collect([]llm.Chunk{
+			{Type: "text", Text: "k=-----BEGIN PRIVATE KEY----"},
+			{Type: "text", Text: "-\nSECRET_LINE_A\n-----END PRIVATE KEY-----"},
+			{Type: "text", Text: "nextword"},
+			{Type: "done"},
+		})
+		sb.Reset()
+		for _, c := range emitted {
+			if c.Type == "text" {
+				sb.WriteString(c.Text)
+			}
+		}
+		if got, want := sb.String(), "k=[redacted]nextword"; got != want {
+			t.Fatalf("dash-split PEM joined = %q, want %q", got, want)
+		}
+
+		// 3. Unclosed PEM at stream end must not flush any body fragment on "done".
+		emitted = collect([]llm.Chunk{
+			{Type: "text", Text: "start\n-----BEGIN EC PRIVATE KEY-----\nUNCLOSED_BODY_1"},
+			{Type: "text", Text: "\nUNCLOSED_BODY_2"},
+			{Type: "done"},
+		})
+		sb.Reset()
+		for _, c := range emitted {
+			if c.Type == "text" {
+				sb.WriteString(c.Text)
+			}
+			if strings.Contains(c.Text, "UNCLOSED_BODY") {
+				t.Fatalf("unclosed PEM leaked: %+v", c)
+			}
+		}
+		if got, want := sb.String(), "start\n[redacted]"; got != want {
+			t.Fatalf("unclosed PEM joined = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestStreamFlushesPendingOnEndAndTypeSwitch(t *testing.T) {
+	// 1. Default mode (RedactStreamPatterns=false): partial prefix of a known
+	// Vault secret is held and cleanly flushed on type switch, tool_call, and done.
+	t.Run("default_known_secret_prefix_flushes", func(t *testing.T) {
+		h, _, _, creds := setup(t)
+		creds.Set("mem:vault_tok", "vaultprefix-real-secret-999")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
 		var emitted []llm.Chunk
 		sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
 			emitted = append(emitted, c)
 			return c, nil
 		}
-		for _, ch := range chunks {
+		inputs := []llm.Chunk{
+			{Type: "thinking", Text: "Consider vaultprefix"},
+			{Type: "text", Text: "Final answer vaultpre"},
+			{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "echo"}},
+		}
+		for _, ch := range inputs {
 			if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
 				t.Fatal(err)
 			}
 		}
-		return emitted
-	}
+		var thinking, text strings.Builder
+		sawTool := false
+		for _, c := range emitted {
+			switch c.Type {
+			case "thinking":
+				thinking.WriteString(c.Text)
+			case "text":
+				text.WriteString(c.Text)
+			case "tool_call":
+				sawTool = true
+			}
+		}
+		if thinking.String() != "Consider vaultprefix" {
+			t.Fatalf("thinking tail truncated: got %q (emitted=%+v)", thinking.String(), emitted)
+		}
+		if text.String() != "Final answer vaultpre" {
+			t.Fatalf("text tail truncated before tool_call: got %q (emitted=%+v)", text.String(), emitted)
+		}
+		if !sawTool {
+			t.Fatalf("missing tool_call chunk: %+v", emitted)
+		}
 
-	// 1. Multi-chunk PEM with split BEGIN header, multi-chunk Base64 body, and split END footer.
-	emitted := collect([]llm.Chunk{
-		{Type: "text", Text: "Here is the key:\n-----BEGIN RSA PR"},
-		{Type: "text", Text: "IVATE KEY-----\nMIIEowIBAAKCAQEA"},
-		{Type: "text", Text: "SuperSecretBase64BodyChunk1\nBodyChunk2"},
-		{Type: "text", Text: "\n-----END RSA PRI"},
-		{Type: "text", Text: "VATE KEY-----\nAll done."},
-		{Type: "done"},
+		// Trailing partial prefix flushed on "done".
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+		emitted = nil
+		for _, ch := range []llm.Chunk{
+			{Type: "text", Text: "Look at vaultprefix"},
+			{Type: "done"},
+		} {
+			if _, err := llm.StreamChunk.Run(h, ctx2, ch, sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		text.Reset()
+		for _, c := range emitted {
+			if c.Type == "text" {
+				text.WriteString(c.Text)
+			}
+		}
+		if text.String() != "Look at vaultprefix" {
+			t.Fatalf("text tail truncated on done: got %q (emitted=%+v)", text.String(), emitted)
+		}
 	})
-	var sb strings.Builder
-	for _, c := range emitted {
-		if c.Type == "text" {
-			sb.WriteString(c.Text)
-		}
-		if strings.Contains(c.Text, "MIIEow") || strings.Contains(c.Text, "SuperSecretBase64BodyChunk1") || strings.Contains(c.Text, "BodyChunk2") {
-			t.Fatalf("PEM body leaked in chunk: %+v", c)
-		}
-	}
-	if got, want := sb.String(), "Here is the key:\n[redacted]\nAll done."; got != want {
-		t.Fatalf("stream PEM joined = %q, want %q", got, want)
-	}
 
-	// 2. BEGIN header split inside its trailing dashes ("----" + "-").
-	emitted = collect([]llm.Chunk{
-		{Type: "text", Text: "k=-----BEGIN PRIVATE KEY----"},
-		{Type: "text", Text: "-\nSECRET_LINE_A\n-----END PRIVATE KEY-----"},
-		{Type: "text", Text: "nextword"},
-		{Type: "done"},
+	// 2. Opt-in stream patterns mode: regex tail prefixes ("Bear", "---") flush cleanly.
+	t.Run("opt_in_stream_patterns_prefix_flushes", func(t *testing.T) {
+		h, _, _, _ := setupWithConfig(t, map[string]any{"redactStreamPatterns": true})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var emitted []llm.Chunk
+		sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+			emitted = append(emitted, c)
+			return c, nil
+		}
+
+		inputs := []llm.Chunk{
+			{Type: "thinking", Text: "Consider Bear"},
+			{Type: "text", Text: "Final answer ---"},
+			{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "echo"}},
+		}
+		for _, ch := range inputs {
+			if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var thinking, text strings.Builder
+		sawTool := false
+		for _, c := range emitted {
+			switch c.Type {
+			case "thinking":
+				thinking.WriteString(c.Text)
+			case "text":
+				text.WriteString(c.Text)
+			case "tool_call":
+				sawTool = true
+			}
+		}
+		if thinking.String() != "Consider Bear" {
+			t.Fatalf("thinking tail truncated: got %q want %q (emitted=%+v)", thinking.String(), "Consider Bear", emitted)
+		}
+		if text.String() != "Final answer ---" {
+			t.Fatalf("text tail truncated before tool_call: got %q want %q (emitted=%+v)", text.String(), "Final answer ---", emitted)
+		}
+		if !sawTool {
+			t.Fatalf("missing tool_call chunk: %+v", emitted)
+		}
+
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+		emitted = nil
+		for _, ch := range []llm.Chunk{
+			{Type: "text", Text: "Remember to check Bear"},
+			{Type: "done"},
+		} {
+			if _, err := llm.StreamChunk.Run(h, ctx2, ch, sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		text.Reset()
+		for _, c := range emitted {
+			if c.Type == "text" {
+				text.WriteString(c.Text)
+			}
+		}
+		if text.String() != "Remember to check Bear" {
+			t.Fatalf("text tail truncated on done: got %q (emitted=%+v)", text.String(), emitted)
+		}
 	})
-	sb.Reset()
-	for _, c := range emitted {
-		if c.Type == "text" {
-			sb.WriteString(c.Text)
-		}
-	}
-	if got, want := sb.String(), "k=[redacted]nextword"; got != want {
-		t.Fatalf("dash-split PEM joined = %q, want %q", got, want)
-	}
-
-	// 3. Unclosed PEM at stream end must not flush any body fragment on "done".
-	emitted = collect([]llm.Chunk{
-		{Type: "text", Text: "start\n-----BEGIN EC PRIVATE KEY-----\nUNCLOSED_BODY_1"},
-		{Type: "text", Text: "\nUNCLOSED_BODY_2"},
-		{Type: "done"},
-	})
-	sb.Reset()
-	for _, c := range emitted {
-		if c.Type == "text" {
-			sb.WriteString(c.Text)
-		}
-		if strings.Contains(c.Text, "UNCLOSED_BODY") {
-			t.Fatalf("unclosed PEM leaked: %+v", c)
-		}
-	}
-	if got, want := sb.String(), "start\n[redacted]"; got != want {
-		t.Fatalf("unclosed PEM joined = %q, want %q", got, want)
-	}
-}
-
-func TestStreamFlushesPendingOnEndAndTypeSwitch(t *testing.T) {
-	h, _, _, _ := setup(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	var emitted []llm.Chunk
-	sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
-		emitted = append(emitted, c)
-		return c, nil
-	}
-
-	// thinking ends with held-back prefix "Bear", then switches to text ending with "---", then tool_call.
-	inputs := []llm.Chunk{
-		{Type: "thinking", Text: "Consider Bear"},
-		{Type: "text", Text: "Final answer ---"},
-		{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "echo"}},
-	}
-	for _, ch := range inputs {
-		if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var thinking, text strings.Builder
-	sawTool := false
-	for _, c := range emitted {
-		switch c.Type {
-		case "thinking":
-			thinking.WriteString(c.Text)
-		case "text":
-			text.WriteString(c.Text)
-		case "tool_call":
-			sawTool = true
-		}
-	}
-	if thinking.String() != "Consider Bear" {
-		t.Fatalf("thinking tail truncated: got %q want %q (emitted=%+v)", thinking.String(), "Consider Bear", emitted)
-	}
-	if text.String() != "Final answer ---" {
-		t.Fatalf("text tail truncated before tool_call: got %q want %q (emitted=%+v)", text.String(), "Final answer ---", emitted)
-	}
-	if !sawTool {
-		t.Fatalf("missing tool_call chunk: %+v", emitted)
-	}
-
-	// Also test plain text ending in a held-back prefix followed by "done".
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
-	emitted = nil
-	for _, ch := range []llm.Chunk{
-		{Type: "text", Text: "Remember to check Bear"},
-		{Type: "done"},
-	} {
-		if _, err := llm.StreamChunk.Run(h, ctx2, ch, sink); err != nil {
-			t.Fatal(err)
-		}
-	}
-	text.Reset()
-	for _, c := range emitted {
-		if c.Type == "text" {
-			text.WriteString(c.Text)
-		}
-	}
-	if text.String() != "Remember to check Bear" {
-		t.Fatalf("text tail truncated on done: got %q (emitted=%+v)", text.String(), emitted)
-	}
 }
 
 func TestRedactJSONRejectsTrailingNonJSON(t *testing.T) {
@@ -514,15 +628,17 @@ func TestStreamUseMiddlewareWaterfallAndPostRedaction(t *testing.T) {
 	creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
 	const secretBefore = "before-next-secret-X9"
 	const secretAfter = "after-next-secret-Y7"
+	const heldPrefixSecret = "BearTrapVaultSecret99"
 	creds.Set("mem:before", secretBefore)
 	creds.Set("mem:after", secretAfter)
+	creds.Set("mem:held", heldPrefixSecret)
 
 	kernel.Use[*llm.Registry](r, llm.ServiceKey).Register(r, &scriptStreamAdapter{
 		id: "s",
 		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
 			for _, ch := range []llm.Chunk{
-				{Type: "thinking", Text: "Consider Bear"},
-				{Type: "text", Text: "Hello world Bear"},
+				{Type: "thinking", Text: "Consider BearTrap"},
+				{Type: "text", Text: "Hello world BearTrap"},
 			} {
 				if err := onChunk(ch); err != nil {
 					return llm.Response{}, err
@@ -531,8 +647,8 @@ func TestStreamUseMiddlewareWaterfallAndPostRedaction(t *testing.T) {
 			return llm.Response{
 				StopReason: "end_turn",
 				Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
-					{Type: "thinking", Text: "Consider Bear"},
-					{Type: "text", Text: "Hello world Bear"},
+					{Type: "thinking", Text: "Consider BearTrap"},
+					{Type: "text", Text: "Hello world BearTrap"},
 				}},
 			}, nil
 		},
@@ -579,10 +695,10 @@ func TestStreamUseMiddlewareWaterfallAndPostRedaction(t *testing.T) {
 	}
 
 	gotThinking, gotText := thinking.String(), text.String()
-	if !strings.Contains(gotThinking, "Consider ") || !strings.Contains(gotThinking, "Bear") || !strings.Contains(gotThinking, "[tag]") {
+	if !strings.Contains(gotThinking, "Consider ") || !strings.Contains(gotThinking, "BearTrap") || !strings.Contains(gotThinking, "[tag]") {
 		t.Fatalf("unexpected streamed thinking: %q", gotThinking)
 	}
-	if !strings.Contains(gotText, "Hello world ") || !strings.Contains(gotText, "Bear") || !strings.Contains(gotText, "[tag]") {
+	if !strings.Contains(gotText, "Hello world ") || !strings.Contains(gotText, "BearTrap") || !strings.Contains(gotText, "[tag]") {
 		t.Fatalf("unexpected streamed text: %q", gotText)
 	}
 	if strings.Contains(gotThinking, secretBefore) || strings.Contains(gotThinking, secretAfter) ||
@@ -608,7 +724,7 @@ func TestStreamFailoverAfterUnclosedPEMDoesNotSwallowNextAttempt(t *testing.T) {
 		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"m1/default", "m2/default"}}},
 		{agentloop.Plugin, nil},
 		{credentials.Plugin, nil},
-		{redact.Plugin, nil},
+		{redact.Plugin, map[string]any{"redactStreamPatterns": true}},
 	} {
 		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
 			t.Fatal(x.s.Name, err)
@@ -668,5 +784,386 @@ func TestStreamFailoverAfterUnclosedPEMDoesNotSwallowNextAttempt(t *testing.T) {
 	var m session.AssistantMessage
 	if err := last.Decode(&m); err != nil || m.Message.Text() != "Recovered cleanly Bear" {
 		t.Fatalf("saved assistant message = %q (err=%v)", m.Message.Text(), err)
+	}
+}
+
+func TestStreamDefaultAllowsCodeExamplesAndProtectsVaultSecrets(t *testing.T) {
+	root := t.TempDir()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{llm.Plugin, nil},
+		{router.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"s/default"}}},
+		{agentloop.Plugin, nil},
+		{credentials.Plugin, map[string]any{"root": root}},
+		{redact.Plugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+	r := h.Root()
+	creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+	const (
+		exampleKey  = "sk-proj-example1234567890abcdef"
+		examplePEM  = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAExampleDocKeyLine1\n-----END RSA PRIVATE KEY-----"
+		vaultSecret = "sk-live-real-vault-key-9876543210"
+	)
+	vaultLong := "vault-long-secret-" + strings.Repeat("Z", 300) + "-tail"
+	if err := creds.Set("vault:crewbase/live_api", vaultSecret); err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.Set("vault:crewbase/long_pem", vaultLong); err != nil {
+		t.Fatal(err)
+	}
+
+	fullReply := "Doc example: " + exampleKey + "\n" + examplePEM + "\nReal1: " + vaultSecret + "\nReal2: " + vaultLong + "\nEnd."
+	kernel.Use[*llm.Registry](r, llm.ServiceKey).Register(r, &scriptStreamAdapter{
+		id: "s",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			// Split both example tokens and real Vault secrets across chunk boundaries.
+			chunks := []string{
+				"Doc example: sk-proj-example1234",
+				"567890abcdef\n-----BEGIN RSA PRI",
+				"VATE KEY-----\nMIIEowIBAAKCAQEAExampleDocKeyLine1\n-----END RSA PRIVATE KEY-----\n",
+				"Real1: sk-live-real-",
+				"vault-key-9876543210\nReal2: ",
+				vaultLong[:150],
+				vaultLong[150:290],
+				vaultLong[290:] + "\nEnd.",
+			}
+			for _, part := range chunks {
+				if err := onChunk(llm.Chunk{Type: "text", Text: part}); err != nil {
+					return llm.Response{}, err
+				}
+			}
+			return llm.Response{
+				StopReason: "end_turn",
+				Message:    llm.TextMessage(llm.RoleAssistant, fullReply),
+			}, nil
+		},
+	})
+
+	var streamed strings.Builder
+	agentloop.Stream.Listen(r, func(e agentloop.StreamEvent) {
+		if e.Chunk.Type == "text" {
+			streamed.WriteString(e.Chunk.Text)
+		}
+	})
+
+	a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	if _, err := a.Enqueue(agent.Input{Text: "show example"}); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("not idle")
+	}
+
+	gotStream := streamed.String()
+	want := "Doc example: " + exampleKey + "\n" + examplePEM + "\nReal1: [redacted]\nReal2: [redacted]\nEnd."
+	if gotStream != want {
+		t.Fatalf("stream output mismatch:\ngot:  %q\nwant: %q", gotStream, want)
+	}
+	last, ok := ss.Last(session.TypeAssistantMessage)
+	if !ok {
+		t.Fatal("missing saved assistant message")
+	}
+	var m session.AssistantMessage
+	if err := last.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Message.Text() != want {
+		t.Fatalf("saved assistant message mismatch:\ngot:  %q\nwant: %q", m.Message.Text(), want)
+	}
+	for _, ev := range ss.Events() {
+		if strings.Contains(string(ev.Data), vaultSecret) || strings.Contains(string(ev.Data), vaultLong) {
+			t.Fatalf("vault secret leaked into session event %s", ev.Type)
+		}
+	}
+}
+
+func TestStreamZeroBufferingWhenNoSecretsAndPatternsOff(t *testing.T) {
+	h, _, _, _ := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Every chunk — even those ending in regex prefixes like "Bear", "---", "sk-" —
+	// must pass through immediately on the exact same chunk with zero holdback.
+	inputs := []string{
+		"Consider Bear",
+		" and sk-proj-",
+		"1234567890abcdef ---",
+		"-----BEGIN RSA PRI",
+		"VATE KEY-----",
+	}
+	for _, txt := range inputs {
+		out, err := llm.StreamChunk.Run(h, ctx, llm.Chunk{Type: "text", Text: txt}, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+			return c, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Text != txt {
+			t.Fatalf("expected zero-buffering pass-through for %q, got %q", txt, out.Text)
+		}
+	}
+}
+
+func TestStreamFailoverAfterPartialKnownSecretDoesNotPolluteNextAttempt(t *testing.T) {
+	root := t.TempDir()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{llm.Plugin, nil},
+		{router.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"m1/default", "m2/default"}}},
+		{agentloop.Plugin, nil},
+		{credentials.Plugin, nil},
+		{redact.Plugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(x.s.Name, err)
+		}
+	}
+	r := h.Root()
+	creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+	creds.Set("mem:vault_s", "vault-partial-secret-999")
+
+	reg := kernel.Use[*llm.Registry](r, llm.ServiceKey)
+	reg.Register(r, &scriptStreamAdapter{
+		id: "m1",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			_ = onChunk(llm.Chunk{Type: "text", Text: "attempt1 vault-partial-"})
+			return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Message: "reset"}
+		},
+	})
+	reg.Register(r, &scriptStreamAdapter{
+		id: "m2",
+		stream: func(_ context.Context, _ llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+			_ = onChunk(llm.Chunk{Type: "text", Text: "Recovered cleanly"})
+			return llm.Response{
+				StopReason: "end_turn",
+				Message:    llm.TextMessage(llm.RoleAssistant, "Recovered cleanly"),
+			}, nil
+		},
+	})
+
+	var streamed strings.Builder
+	agentloop.Stream.Listen(r, func(e agentloop.StreamEvent) {
+		if e.Chunk.Type == "text" {
+			streamed.WriteString(e.Chunk.Text)
+		}
+	})
+
+	a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Enqueue(agent.Input{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("not idle")
+	}
+	if strings.Contains(streamed.String(), "vault-partial-") {
+		t.Fatalf("failed attempt held prefix leaked into failover stream: %q", streamed.String())
+	}
+	if !strings.HasSuffix(streamed.String(), "Recovered cleanly") {
+		t.Fatalf("failover reply missing or corrupted: %q", streamed.String())
+	}
+}
+
+func TestToolOutputLayeredPolicy(t *testing.T) {
+	const (
+		vaultSecret = "vault-only-db-pass-Zq99"
+		envToken    = "sk-proj-envfiletoken1234567890"
+		pemBlock    = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAlocalEnvPem\n-----END RSA PRIVATE KEY-----"
+	)
+	payload := "vault=" + vaultSecret + " env=" + envToken + "\n" + pemBlock
+
+	runCase := func(t *testing.T, redactCfg map[string]any, ctx context.Context, wantPatternsRedacted bool) {
+		t.Helper()
+		h, reg, ss, creds := setupWithConfig(t, redactCfg)
+		creds.Set("mem:db", vaultSecret)
+		reg.Register(h.Root(), &tools.Tool{
+			Name:     "dump",
+			Category: tools.CategoryRead,
+			Execute: func(_ context.Context, _ tools.Call) (tools.Result, error) {
+				return tools.Result{
+					Content: payload,
+					Data:    map[string]string{"v": vaultSecret, "e": envToken, "p": pemBlock},
+				}, nil
+			},
+		})
+		exe := reg.Run(ctx, h.Root(), tools.Call{ID: "c1", Name: "dump", Args: []byte(`{}`), Agent: "kai", Session: ss})
+		if strings.Contains(exe.Result.Content, vaultSecret) {
+			t.Fatalf("known vault secret leaked in Content: %q", exe.Result.Content)
+		}
+		dataJSON, _ := json.Marshal(exe.Result.Data)
+		if strings.Contains(string(dataJSON), vaultSecret) {
+			t.Fatalf("known vault secret leaked in Data: %s", dataJSON)
+		}
+		if wantPatternsRedacted {
+			if strings.Contains(exe.Result.Content, envToken) || strings.Contains(exe.Result.Content, "MIIEowIBAAKCAQEAlocalEnvPem") {
+				t.Fatalf("expected regex patterns redacted in Content: %q", exe.Result.Content)
+			}
+			if strings.Contains(string(dataJSON), envToken) || strings.Contains(string(dataJSON), "MIIEowIBAAKCAQEAlocalEnvPem") {
+				t.Fatalf("expected regex patterns redacted in Data: %s", dataJSON)
+			}
+		} else {
+			if !strings.Contains(exe.Result.Content, envToken) || !strings.Contains(exe.Result.Content, "MIIEowIBAAKCAQEAlocalEnvPem") {
+				t.Fatalf("expected regex patterns skipped in Content: %q", exe.Result.Content)
+			}
+			if !strings.Contains(string(dataJSON), envToken) || !strings.Contains(string(dataJSON), "MIIEowIBAAKCAQEAlocalEnvPem") {
+				t.Fatalf("expected regex patterns skipped in Data: %s", dataJSON)
+			}
+		}
+	}
+
+	t.Run("default_cloud_redacts_patterns_and_vault", func(t *testing.T) {
+		runCase(t, nil, context.Background(), true)
+	})
+	t.Run("disabled_tool_patterns_keeps_vault_scrub_only", func(t *testing.T) {
+		runCase(t, map[string]any{"redactToolPatterns": false}, context.Background(), false)
+	})
+	t.Run("local_model_context_skips_patterns_keeps_vault", func(t *testing.T) {
+		runCase(t, nil, agentloop.WithLocalModel(context.Background(), true), false)
+	})
+}
+
+func TestAgentLoopLocalVsMixedFailoverToolPatternPolicy(t *testing.T) {
+	const (
+		vaultSecret = "vault-secret-for-local-check-99"
+		envToken    = "sk-proj-localonlyenvtoken123456"
+	)
+
+	runScenario := func(t *testing.T, models []string, localIDs map[string]bool) string {
+		t.Helper()
+		root := t.TempDir()
+		h := kernel.NewHost(nil)
+		t.Cleanup(h.Close)
+		ids := make([]string, 0, len(models))
+		for _, m := range models {
+			p, _, _ := strings.Cut(m, "/")
+			ids = append(ids, p)
+		}
+		for _, x := range []struct {
+			s   kernel.Spec
+			cfg map[string]any
+		}{
+			{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+			{prompt.Plugin, nil},
+			{tools.Plugin, nil},
+			{approval.Plugin, nil},
+			{llm.Plugin, nil},
+			{mock.Plugin, map[string]any{"ids": ids}},
+			{router.Plugin, nil},
+			{agent.Plugin, map[string]any{"root": root, "defaultModels": models}},
+			{agentloop.Plugin, nil},
+			{credentials.Plugin, nil},
+			{redact.Plugin, nil},
+		} {
+			if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+				t.Fatal(x.s.Name, err)
+			}
+		}
+		r := h.Root()
+		llms := kernel.Use[*llm.Registry](r, llm.ServiceKey)
+		for _, id := range ids {
+			ad, _ := llms.Get(id)
+			if localIDs[id] {
+				ad.(*mock.Adapter).SetKind("local")
+			}
+		}
+		creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+		creds.Set("mem:vault_local", vaultSecret)
+
+		kernel.Use[*tools.Registry](r, tools.ServiceKey).Register(r, &tools.Tool{
+			Name:     "read_env",
+			Category: tools.CategoryRead,
+			Execute: func(_ context.Context, _ tools.Call) (tools.Result, error) {
+				return tools.Text("VAULT=" + vaultSecret + " ENV=" + envToken), nil
+			},
+		})
+
+		primaryID := ids[0]
+		primaryAd, _ := llms.Get(primaryID)
+		m := primaryAd.(*mock.Adapter)
+		var step int
+		var seenToolResult string
+		m.Script = func(req llm.Request) (llm.Response, error) {
+			step++
+			if step == 1 {
+				return llm.Response{
+					StopReason: "tool_use",
+					Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{
+						Type:     "tool_call",
+						ToolCall: &llm.ToolCall{ID: "c1", Name: "read_env", Args: json.RawMessage(`{}`)},
+					}}},
+				}, nil
+			}
+			for _, msg := range req.Messages {
+				for _, p := range msg.Parts {
+					if p.ToolResult != nil {
+						seenToolResult = p.ToolResult.Content
+					}
+				}
+			}
+			return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "done")}, nil
+		}
+
+		a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Tester"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Enqueue(agent.Input{Text: "check env"}); err != nil {
+			t.Fatal(err)
+		}
+		if !agentloop.WaitIdle(a, 5*time.Second) {
+			t.Fatal("not idle")
+		}
+		return seenToolResult
+	}
+
+	// 1. Pure local model (ollama with Kind()=="local"): skips broad regex on
+	// envToken while still scrubbing the known Vault secret.
+	localOut := runScenario(t, []string{"ollama/default"}, map[string]bool{"ollama": true})
+	if strings.Contains(localOut, vaultSecret) {
+		t.Fatalf("pure local model leaked known vault secret: %q", localOut)
+	}
+	if !strings.Contains(localOut, envToken) {
+		t.Fatalf("pure local model should skip broad regex redaction: %q", localOut)
+	}
+
+	// 2. Mixed fallback (local primary + cloud backup): keeps broad regex
+	// active so a failover cannot leak .env secrets to the cloud backup.
+	mixedOut := runScenario(t, []string{"ollama/default", "openai/default"}, map[string]bool{"ollama": true})
+	if strings.Contains(mixedOut, vaultSecret) || strings.Contains(mixedOut, envToken) {
+		t.Fatalf("mixed local+cloud agent must redact both vault and pattern secrets: %q", mixedOut)
+	}
+
+	// 3. Cloud model: redacts both vault and pattern secrets.
+	cloudOut := runScenario(t, []string{"openai/default"}, nil)
+	if strings.Contains(cloudOut, vaultSecret) || strings.Contains(cloudOut, envToken) {
+		t.Fatalf("cloud agent must redact both vault and pattern secrets: %q", cloudOut)
 	}
 }

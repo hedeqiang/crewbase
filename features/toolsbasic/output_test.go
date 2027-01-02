@@ -1,6 +1,7 @@
 package toolsbasic_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,8 +10,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/kernel"
 	sandboxnone "github.com/hedeqiang/crewbase/providers/sandbox/none"
@@ -273,5 +277,104 @@ func TestGrepSearchLargeSingleFileReturnsExplicitHint(t *testing.T) {
 	exe, _ := e.run("sandbox", "grep_search", map[string]any{"pattern": "needle", "path": "huge.log"})
 	if !exe.Result.IsError || !strings.Contains(exe.Result.Content, "too large") || !strings.Contains(exe.Result.Content, "read_file") {
 		t.Fatalf("expected explicit too-large hint, got: %+v", exe.Result)
+	}
+}
+
+func TestClipOutputContextLayeredPolicy(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ws := t.TempDir()
+
+	const (
+		pemMarker   = "BOUNDARYPEMBODYFORLAYEREDTEST999"
+		vaultSecret = "VAULT_REAL_CREDENTIAL_ABCDEF1234"
+		extraSecret = "BASH_EXTRA_INJECTED_SECRET_56789"
+	)
+	pemBlock := "-----BEGIN RSA PRIVATE KEY-----\n" +
+		strings.Repeat(pemMarker+"\n", 100) +
+		"-----END RSA PRIVATE KEY-----\n"
+	raw := "head-prefix\n" +
+		"vault=" + vaultSecret + "\n" +
+		"extra=" + extraSecret + "\n" +
+		pemBlock +
+		strings.Repeat("tail log line\n", 150)
+
+	// Load an isolated host with credentials + redact (redactToolPatterns: false).
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	if _, err := h.Load(credentials.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(redact.Plugin, kernel.LoadOptions{Config: map[string]any{"redactToolPatterns": false}}); err != nil {
+		t.Fatal(err)
+	}
+	creds := kernel.Use[*credentials.Service](h.Root(), credentials.ServiceKey)
+	creds.Set("mem:vault_clip", vaultSecret)
+
+	// 1. With redactToolPatterns=false: known Vault secret + extraSecret are
+	// still scrubbed before slicing/spilling, while non-vault PEM is preserved.
+	ctxOff := redact.WithService(h.Root(), context.Background())
+	out, spill, trunc := toolsbasic.ClipOutputContext(ctxOff, tools.Call{Workspace: ws}, "bash", raw, 1000, extraSecret)
+	if !trunc || spill == "" {
+		t.Fatalf("expected truncation and spill, trunc=%v spill=%q", trunc, spill)
+	}
+	spilled, err := os.ReadFile(spill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{out, string(spilled)} {
+		if strings.Contains(s, vaultSecret) || strings.Contains(s, extraSecret) {
+			t.Fatalf("known secret leaked when redactToolPatterns=false: %s", s)
+		}
+	}
+	if !strings.Contains(string(spilled), pemMarker) {
+		t.Fatalf("expected non-vault PEM preserved in spilled file when redactToolPatterns=false")
+	}
+
+	// 2. With default redactToolPatterns=true on a pure local model context:
+	// broad PEM pattern is skipped while known Vault secret + extraSecret are
+	// still scrubbed before slicing/spilling.
+	hDefault := kernel.NewHost(nil)
+	t.Cleanup(hDefault.Close)
+	if _, err := hDefault.Load(credentials.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hDefault.Load(redact.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	kernel.Use[*credentials.Service](hDefault.Root(), credentials.ServiceKey).Set("mem:vault_clip2", vaultSecret)
+
+	localCtx := redact.WithService(hDefault.Root(), agentloop.WithLocalModel(context.Background(), true))
+	outLocal, spillLocal, truncLocal := toolsbasic.ClipOutputContext(localCtx, tools.Call{Workspace: ws}, "bash", raw, 1000, extraSecret)
+	if !truncLocal || spillLocal == "" {
+		t.Fatalf("expected local truncation and spill")
+	}
+	spilledLocal, err := os.ReadFile(spillLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{outLocal, string(spilledLocal)} {
+		if strings.Contains(s, vaultSecret) || strings.Contains(s, extraSecret) {
+			t.Fatalf("known secret leaked on local model context: %s", s)
+		}
+	}
+	if !strings.Contains(string(spilledLocal), pemMarker) {
+		t.Fatalf("expected non-vault PEM preserved on local model context")
+	}
+
+	// 3. Same host on a cloud context (default): both PEM and Vault secrets
+	// are redacted before slicing and spilling.
+	cloudCtx := redact.WithService(hDefault.Root(), context.Background())
+	outCloud, spillCloud, truncCloud := toolsbasic.ClipOutputContext(cloudCtx, tools.Call{Workspace: ws}, "bash", raw, 1000, extraSecret)
+	if !truncCloud || spillCloud == "" {
+		t.Fatalf("expected cloud truncation and spill")
+	}
+	spilledCloud, err := os.ReadFile(spillCloud)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{outCloud, string(spilledCloud)} {
+		if strings.Contains(s, vaultSecret) || strings.Contains(s, extraSecret) || strings.Contains(s, pemMarker) {
+			t.Fatalf("secret or PEM leaked on cloud context: %s", s)
+		}
 	}
 }

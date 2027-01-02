@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -27,6 +28,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/channel"
 	"github.com/hedeqiang/crewbase/features/goals"
 	"github.com/hedeqiang/crewbase/features/memory"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
@@ -776,8 +778,8 @@ func TestHarnessLargeToolOutputSafeSpill(t *testing.T) {
 		Category:    tools.CategoryRead,
 		Description: "emits a large log output for spill testing",
 		Params:      tools.Schema(map[string]any{}),
-		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
-			out, sp, trunc := toolsbasic.ClipOutput(call, "emit_large_log", rawOutput, toolsbasic.DefaultMaxResultBytes, extraSecret)
+		Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
+			out, sp, trunc := toolsbasic.ClipOutputContext(ctx, call, "emit_large_log", rawOutput, toolsbasic.DefaultMaxResultBytes, extraSecret)
 			if !trunc || sp == "" {
 				return tools.Errorf("expected truncation and spill, trunc=%v spill=%q", trunc, sp), nil
 			}
@@ -883,4 +885,176 @@ func TestHarnessLargeToolOutputSafeSpill(t *testing.T) {
 	if !writeExe.Denied && !writeExe.Result.IsError {
 		t.Fatalf("write_file on read-only spill file should be rejected: %+v", writeExe)
 	}
+}
+
+// TestHarnessLayeredRedactionPolicy verifies the end-to-end layered redaction
+// invariant across agentloop, redact, credentials, and toolsbasic:
+//   - On cloud models, assistant replies keep code examples (example sk-proj-...
+//     and example PEM) intact while 100% scrubbing real Vault secrets, and large
+//     tool outputs redact BOTH boundary-straddling PEM/tokens and Vault secrets
+//     before slicing/spilling.
+//   - On pure local models (adapter Kind() == "local"), large tool outputs skip
+//     broad regex patterns while still 100% scrubbing real Vault secrets before
+//     slicing/spilling.
+func TestHarnessLayeredRedactionPolicy(t *testing.T) {
+	t.Parallel()
+
+	const (
+		vaultSecret = "harness-real-vault-secret-776655"
+		exampleKey  = "sk-proj-harnessexample1234567890"
+		pemMarker   = "MIIEpAIBAAKCAQEAHARNESSPEMMARKER999999"
+	)
+
+	runHarness := func(t *testing.T, localModel bool) (streamed, savedReply, toolResultSeen, spilledText string) {
+		t.Helper()
+		root := t.TempDir()
+		h := kernel.NewHost(nil)
+		t.Cleanup(h.Close)
+		providerID := "cloud-eval"
+		if localModel {
+			providerID = "ollama-eval"
+		}
+		for _, item := range []struct {
+			spec kernel.Spec
+			cfg  map[string]any
+		}{
+			{session.Plugin, map[string]any{"dir": filepath.Join(root, "sessions")}},
+			{prompt.Plugin, nil},
+			{tools.Plugin, nil},
+			{approval.Plugin, nil},
+			{credentials.Plugin, map[string]any{"root": root}},
+			{redact.Plugin, nil},
+			{llm.Plugin, nil},
+			{mock.Plugin, map[string]any{"ids": []string{providerID}}},
+			{router.Plugin, nil},
+			{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{providerID + "/default"}}},
+			{sandboxnone.Plugin, nil},
+			{shelllocal.Plugin, nil},
+			{fslocal.Plugin, nil},
+			{toolsbasic.Plugin, nil},
+			{agentloop.Plugin, nil},
+		} {
+			if _, err := h.Load(item.spec, kernel.LoadOptions{Config: item.cfg}); err != nil {
+				t.Fatalf("load %s: %v", item.spec.Name, err)
+			}
+		}
+
+		r := h.Root()
+		creds := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+		if err := creds.Set("vault:crewbase/harness_key", vaultSecret); err != nil {
+			t.Fatal(err)
+		}
+		ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get(providerID)
+		m := ad.(*mock.Adapter)
+		if localModel {
+			m.SetKind("local")
+		}
+
+		headPad := strings.Repeat("INFO batch line ok\n", 560)
+		pemKey := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(pemMarker+"\n", 40) + "-----END RSA PRIVATE KEY-----\n"
+		tailPad := strings.Repeat("DEBUG trace line\n", 1400)
+		rawToolOut := headPad + pemKey + "VAULT=" + vaultSecret + "\nENV=" + exampleKey + "\n" + tailPad + "END_OK\n"
+
+		var spilledPath string
+		kernel.Use[*tools.Registry](r, tools.ServiceKey).Register(r, &tools.Tool{
+			Name:     "dump_big",
+			Category: tools.CategoryRead,
+			Params:   tools.Schema(map[string]any{}),
+			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
+				out, sp, trunc := toolsbasic.ClipOutputContext(ctx, call, "dump_big", rawToolOut, toolsbasic.DefaultMaxResultBytes)
+				if !trunc || sp == "" {
+					return tools.Errorf("expected spill, trunc=%v sp=%q", trunc, sp), nil
+				}
+				spilledPath = sp
+				return tools.Text(out), nil
+			},
+		})
+
+		var step atomic.Int32
+		m.Script = func(req llm.Request) (llm.Response, error) {
+			if step.Add(1) == 1 {
+				return llm.Response{
+					StopReason: "tool_use",
+					Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{
+						Type:     "tool_call",
+						ToolCall: &llm.ToolCall{ID: "call_1", Name: "dump_big", Args: json.RawMessage(`{}`)},
+					}}},
+				}, nil
+			}
+			for _, msg := range req.Messages {
+				for _, p := range msg.Parts {
+					if p.ToolResult != nil {
+						toolResultSeen = p.ToolResult.Content
+					}
+				}
+			}
+			return llm.Response{
+				StopReason: "end",
+				Message: llm.TextMessage(
+					llm.RoleAssistant,
+					"Example: "+exampleKey+" Vault: "+vaultSecret,
+				),
+			}, nil
+		}
+
+		var sb strings.Builder
+		agentloop.Stream.Listen(r, func(e agentloop.StreamEvent) {
+			if e.Chunk.Type == "text" {
+				sb.WriteString(e.Chunk.Text)
+			}
+		})
+
+		a, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "RedactEval"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss, _ := a.Session()
+		end, err := agentloop.RunInput(t.Context(), r, a, agent.Input{Session: ss.ID(), Text: "run"}, nil)
+		if err != nil || end.Status != "completed" {
+			t.Fatalf("run failed: end=%+v err=%v", end, err)
+		}
+		if spilledPath == "" {
+			t.Fatal("missing spill file")
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(spilledPath)) })
+		spBytes, err := os.ReadFile(spilledPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sb.String(), end.Text, toolResultSeen, string(spBytes)
+	}
+
+	t.Run("cloud_model", func(t *testing.T) {
+		t.Parallel()
+		streamed, savedReply, toolOut, spilled := runHarness(t, false)
+		wantReply := "Example: " + exampleKey + " Vault: [redacted]"
+		if streamed != wantReply || savedReply != wantReply {
+			t.Fatalf("cloud reply mismatch: streamed=%q saved=%q want=%q", streamed, savedReply, wantReply)
+		}
+		for label, s := range map[string]string{"toolOut": toolOut, "spilled": spilled} {
+			if strings.Contains(s, vaultSecret) || strings.Contains(s, pemMarker) || strings.Contains(s, exampleKey) {
+				t.Fatalf("cloud %s leaked secret or pattern", label)
+			}
+			if !strings.Contains(s, "[redacted]") {
+				t.Fatalf("cloud %s missing [redacted] marker", label)
+			}
+		}
+	})
+
+	t.Run("pure_local_model", func(t *testing.T) {
+		t.Parallel()
+		streamed, savedReply, toolOut, spilled := runHarness(t, true)
+		wantReply := "Example: " + exampleKey + " Vault: [redacted]"
+		if streamed != wantReply || savedReply != wantReply {
+			t.Fatalf("local reply mismatch: streamed=%q saved=%q want=%q", streamed, savedReply, wantReply)
+		}
+		for label, s := range map[string]string{"toolOut": toolOut, "spilled": spilled} {
+			if strings.Contains(s, vaultSecret) {
+				t.Fatalf("local %s leaked known vault secret", label)
+			}
+		}
+		if !strings.Contains(spilled, pemMarker) || !strings.Contains(spilled, exampleKey) {
+			t.Fatalf("pure local model should preserve non-vault PEM/token in spilled file")
+		}
+	})
 }

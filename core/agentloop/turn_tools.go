@@ -18,6 +18,53 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
+type localModelCtxKey struct{}
+
+// WithLocalModel annotates ctx with whether the active turn runs exclusively
+// on local model adapters (adapter Kind() == "local", with no non-local
+// failover target). Downstream tool middleware such as redaction uses this to
+// skip broad regex pattern scrubbing when no data leaves the local machine.
+func WithLocalModel(ctx context.Context, local bool) context.Context {
+	return context.WithValue(ctx, localModelCtxKey{}, local)
+}
+
+// IsLocalModel reports whether ctx is annotated as running exclusively on a
+// local model adapter.
+func IsLocalModel(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(localModelCtxKey{}).(bool)
+	return v
+}
+
+// isPureLocalModel reports whether ref and every configured fallback model on
+// agent a resolve to a local adapter (Kind() == "local"). If any configured
+// fallback is non-local (API or gateway), tool results recorded in the session
+// could still be sent to a cloud provider on failover, so it returns false.
+func (l *loop) isPureLocalModel(a *agent.Agent, ref llm.ModelRef) bool {
+	if l.llms == nil || ref.Provider == "" {
+		return false
+	}
+	ad, ok := l.llms.Get(ref.Provider)
+	if !ok || ad.Kind() != "local" {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	for _, m := range a.Spec().Models {
+		if m.Provider == ref.Provider {
+			continue
+		}
+		mad, ok := l.llms.Get(m.Provider)
+		if !ok || mad.Kind() != "local" {
+			return false
+		}
+	}
+	return true
+}
+
 const (
 	maxParallelTools     = 8
 	maxParallelDelegates = subagent.DefaultMaxConcurrent
@@ -164,6 +211,11 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		prep[i] = preparedCall{call: c, parallel: par, taskID: taskID, target: target, worktree: worktree}
 	}
 
+	toolCtx := ctx
+	if l.isPureLocalModel(a, ref) {
+		toolCtx = WithLocalModel(ctx, true)
+	}
+
 	// A batch may wait on an earlier tool or approval. Respect a mode
 	// downgrade when each call actually starts, never a later upgrade.
 	run := func(c tools.Call) tools.Execution {
@@ -178,7 +230,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			}
 			bindTestVersion(&c, contract)
 		}
-		return l.toolsReg.Run(ctx, l.c, c)
+		return l.toolsReg.Run(toolCtx, l.c, c)
 	}
 	stop := false
 	fold := func(c tools.Call, exe tools.Execution) {
