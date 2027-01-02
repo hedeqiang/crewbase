@@ -170,8 +170,8 @@ func (w *winPTY) releaseConsole() error {
 			if fn == nil {
 				fn = windows.ClosePseudoConsole
 			}
-			fn(h)
 			w.mu.Unlock()
+			fn(h)
 			return nil
 		}
 	}

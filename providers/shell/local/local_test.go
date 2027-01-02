@@ -185,6 +185,19 @@ func TestOutputCap(t *testing.T) {
 	if !strings.Contains(r.Stdout, "suffix") {
 		t.Fatalf("expected trailing suffix preserved: %q", r.Stdout)
 	}
+
+	// PEM BEGIN marker straddling exact headMax boundary (headMax=300 for MaxOutput=400).
+	lSplitBegin := newLocal(t, shelllocal.Config{MaxOutput: 400}, nil)
+	r, err = lSplitBegin.Exec(context.Background(), shell.ExecRequest{
+		Command: `head -c 290 /dev/zero | tr '\0' a; printf '%s\n' '-----BEGIN RSA PRIVATE KEY-----'; i=0; while [ $i -lt 80 ]; do printf '%s\n' 'STRADDLEBEGINBODY987654321'; i=$((i+1)); done; printf '%s\n' '-----END RSA PRIVATE KEY-----' 'tail-ok'`,
+		Cwd:     t.TempDir(), Policy: full,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Truncated || strings.Contains(r.Stdout, "STRADDLEBEGINBODY987654321") || !strings.Contains(r.Stdout, "tail-ok") {
+		t.Fatalf("straddled PEM BEGIN leaked or lost tail: truncated=%v out=%q", r.Truncated, r.Stdout)
+	}
 }
 
 // fakeSandbox records calls; err makes it unavailable.

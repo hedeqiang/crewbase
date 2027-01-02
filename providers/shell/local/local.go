@@ -371,11 +371,30 @@ func (c *capBuf) Write(p []byte) (int, error) {
 
 func (c *capBuf) finalizeHeadLocked() {
 	c.headFinal = true
+	headLen := len(c.head)
+	overlap := min(len(c.tail), capBufOverlap)
+	combinedBytes := make([]byte, 0, headLen+overlap)
+	combinedBytes = append(combinedBytes, c.head...)
+	combinedBytes = append(combinedBytes, c.tail[:overlap]...)
 	c.tailInPEM = updatePEMState(false, c.head)
+	// If a BEGIN (or END while in PEM) marker straddles len(c.head), treat PEM
+	// as open across the cut so any remaining fragment in tail is redacted.
+	for _, m := range capPEMBeginRe.FindAllIndex(combinedBytes, -1) {
+		if m[0] < headLen && m[1] > headLen {
+			c.tailInPEM = true
+			break
+		}
+	}
+	if c.tailInPEM {
+		for _, m := range capPEMEndRe.FindAllIndex(combinedBytes, -1) {
+			if m[0] < headLen && m[1] > headLen {
+				c.tailInPEM = true
+				break
+			}
+		}
+	}
 	if c.scrub != nil {
-		overlap := min(len(c.tail), capBufOverlap)
-		combined := string(c.head) + string(c.tail[:overlap])
-		redacted := c.scrub(combined)
+		redacted := c.scrub(string(combinedBytes))
 		c.head = trimHeadUTF8([]byte(redacted), c.headMax)
 		return
 	}

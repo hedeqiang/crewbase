@@ -709,4 +709,66 @@ func TestBrowserDynamicRulesPostNavIPv6AndLocalProxyHeaders(t *testing.T) {
 			t.Fatalf("Local() must reject request with %s header", hdr)
 		}
 	}
+
+	// 4. screenshotTool, vaultFillTool, scrollTool, hoverTool, selectTool,
+	// pressKeyTool, and batchPartial must all enforce leftAllowlist on RuleDeny pages.
+	h2 := kernel.NewHost(nil)
+	t.Cleanup(h2.Close)
+	root := t.TempDir()
+	for _, l := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{approval.DesktopPlugin, nil},
+		{credentials.Plugin, map[string]any{"root": root}},
+	} {
+		if _, err := h2.Load(l.s, kernel.LoadOptions{Config: l.cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs := kernel.Use[*credentials.Service](h2.Root(), credentials.ServiceKey)
+	if err := cs.Set("vault:crewbase/pw", "SUPER_SECRET_PASSWORD_12345"); err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := kernel.Use[*session.Store](h2.Root(), session.ServiceKey).Create(session.Meta{Kind: "agent"})
+	mb2 := &mockVisualBrowser{
+		ctl:  browser.NewControl(h2),
+		page: &mockVisualPage{url: "https://evil.example.com/phish", title: "Phish", png: []byte("png")},
+	}
+	bt2 := &bt{c: h2.Root(), b: mb2, rules: rs, action: 5 * time.Second, max: 4000}
+	bt2.setRefs("kai", &pageRefs{refs: []ref{{frame: "", local: 1}}})
+	mkCall := func(name string, args any) tools.Call {
+		b, _ := json.Marshal(args)
+		return tools.Call{ID: "c1", Name: name, Args: b, Agent: "kai", Mode: agent.ModeSandbox, Session: ss}
+	}
+	checkDenied := func(name string, fn func(context.Context, tools.Call) (tools.Result, error), args any) {
+		t.Helper()
+		mb2.page.url = "https://evil.example.com/phish"
+		mb2.page.evalLog = nil
+		bt2.setRefs("kai", &pageRefs{refs: []ref{{frame: "", local: 1}}})
+		res, err := fn(context.Background(), mkCall(name, args))
+		if err != nil {
+			t.Fatalf("%s returned error: %v", name, err)
+		}
+		if !res.IsError || !strings.Contains(res.Content, "blocked by browser policy") {
+			t.Fatalf("%s bypassed leftAllowlist on RuleDeny page: %+v", name, res)
+		}
+		if mb2.page.url != "about:blank" {
+			t.Fatalf("%s did not reset page to about:blank: %q", name, mb2.page.url)
+		}
+	}
+	checkDenied(ToolScreenshot, bt2.screenshotTool, map[string]any{})
+	checkDenied(ToolVaultFill, bt2.vaultFillTool, map[string]any{"ref": 1, "secret_ref": "vault:crewbase/pw"})
+	if len(mb2.page.evalLog) != 0 {
+		t.Fatalf("vaultFillTool executed JS on denied page: %v", mb2.page.evalLog)
+	}
+	checkDenied(ToolScroll, bt2.scrollTool, map[string]any{"direction": "down"})
+	checkDenied(ToolHover, bt2.hoverTool, map[string]any{"ref": 1})
+	checkDenied(ToolSelect, bt2.selectTool, map[string]any{"ref": 1, "value": "x"})
+	checkDenied(ToolPressKey, bt2.pressKeyTool, map[string]any{"key": "Enter"})
+	// batchPartial (stopping early on unknown action) must also enforce leftAllowlist.
+	checkDenied(ToolActBatch, bt2.actBatchTool, map[string]any{"steps": []map[string]any{{"action": "bogus"}}})
 }

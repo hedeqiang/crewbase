@@ -439,7 +439,7 @@ func checkSafeWorkspaceCommand(t *turnSink, args any, summary string) bool {
 	base := fields[0]
 	safe := map[string]bool{
 		"pwd": true, "ls": true, "find": true, "rg": true, "grep": true,
-		"cat": true, "head": true, "tail": true, "sed": true,
+		"cat": true, "head": true, "tail": true,
 		"sort": true, "uniq": true, "wc": true, "file": true, "which": true,
 		"gofmt": true, "go": true, "cargo": true, "pytest": true, "ruff": true,
 		"make": true, "npm": true, "pnpm": true, "yarn": true, "bun": true,
@@ -462,10 +462,9 @@ func checkSafeWorkspaceCommand(t *turnSink, args any, summary string) bool {
 				return false
 			}
 		}
-	case "sed":
+	case "rg":
 		for _, f := range rest {
-			if f == "-i" || strings.HasPrefix(f, "-i") || f == "--in-place" || strings.HasPrefix(f, "--in-place=") ||
-				f == "-f" || strings.HasPrefix(f, "-f") || f == "--file" || strings.HasPrefix(f, "--file=") {
+			if f == "--pre" || strings.HasPrefix(f, "--pre=") || f == "--pre-glob" || strings.HasPrefix(f, "--pre-glob=") {
 				return false
 			}
 		}
@@ -553,40 +552,73 @@ func checkSafeWorkspaceCommand(t *turnSink, args any, summary string) bool {
 		return clean == "." || filepath.IsLocal(clean)
 	}
 
-	// File-reading/listing commands treat positional args as paths; for rg/grep/sed
-	// the first positional arg is the pattern/script and subsequent args are paths.
+	// File-reading/listing commands treat positional args as paths; for rg/grep
+	// the first positional arg is the pattern and subsequent args are paths.
 	filePosStart := -1
 	switch base {
 	case "ls", "find", "cat", "head", "tail", "sort", "uniq", "wc", "file", "gofmt":
 		filePosStart = 0
-	case "rg", "grep", "sed":
+	case "rg", "grep":
 		filePosStart = 1
 	}
 
 	posIdx := 0
-	skipNextVal := false
+	nextArgIsPath := false
+	nextArgIsWrite := false
 	for _, f := range rest {
-		if skipNextVal {
-			skipNextVal = false
-			if looksLikePath(f) && !checkArgPath(f, isWriteCmd) {
+		if nextArgIsPath {
+			write := isWriteCmd || nextArgIsWrite
+			nextArgIsPath, nextArgIsWrite = false, false
+			if !checkArgPath(f, write) {
 				return false
 			}
 			continue
 		}
 		if strings.HasPrefix(f, "-") {
-			// Check --flag=value where value looks like a path or protected path.
-			if _, val, ok := strings.Cut(f, "="); ok && val != "" {
-				if looksLikePath(val) || protectedPath(val) {
+			// Check --flag=value where flag changes directory or value looks like a path / protected path.
+			if key, val, ok := strings.Cut(f, "="); ok {
+				switch key {
+				case "-C", "--prefix", "--cwd", "--manifest-path", "--directory":
+					return false
+				case "-f", "--file", "-o", "--output":
+					if val == "" || !checkArgPath(val, isWriteCmd || key == "-o" || key == "--output") {
+						return false
+					}
+					continue
+				}
+				if val != "" && (looksLikePath(val) || protectedPath(val)) {
 					if !checkArgPath(val, isWriteCmd) {
 						return false
 					}
 				}
-			} else if f == "-C" || f == "-f" || f == "--prefix" || f == "--cwd" || f == "--manifest-path" || f == "-o" {
-				// Reject directory-changing flags outright on build/dev tools, or validate their path next.
-				if f == "-C" || f == "--prefix" || f == "--cwd" || f == "--manifest-path" {
+				continue
+			}
+			// Reject directory-changing flags (both separate and sticky short -C<dir>).
+			if f == "-C" || (strings.HasPrefix(f, "-C") && len(f) > 2) ||
+				f == "--prefix" || f == "--cwd" || f == "--manifest-path" || f == "--directory" {
+				return false
+			}
+			// Validate sticky short path flags (-f<path>, -o<path>).
+			if strings.HasPrefix(f, "-f") && len(f) > 2 {
+				if !checkArgPath(f[2:], isWriteCmd) {
 					return false
 				}
-				skipNextVal = true
+				continue
+			}
+			if strings.HasPrefix(f, "-o") && len(f) > 2 {
+				if !checkArgPath(f[2:], true) {
+					return false
+				}
+				continue
+			}
+			if f == "-f" || f == "--file" {
+				nextArgIsPath = true
+				continue
+			}
+			if f == "-o" || f == "--output" {
+				nextArgIsPath = true
+				nextArgIsWrite = true
+				continue
 			}
 			continue
 		}

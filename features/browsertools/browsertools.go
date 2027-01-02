@@ -295,7 +295,7 @@ func (t *bt) open(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil { // e.g. a redirect
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, "", "open", "打开 "+textutil.TruncateBytes(safeURL(u), 60), 0, 0, started)
+	return t.snapWithStep(ctx, call, s, "", "open", "打开 "+textutil.TruncateBytes(safeURL(u), 60), 0, 0, started)
 }
 
 func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -382,7 +382,7 @@ func (t *bt) click(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Clicked [%d].\n", n), "click", fmt.Sprintf("点击 [%d]", n), clickX, clickY, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Clicked [%d].\n", n), "click", fmt.Sprintf("点击 [%d]", n), clickX, clickY, started)
 }
 
 // clickInFrame clicks a ref inside an iframe with the real mouse. The
@@ -493,7 +493,7 @@ func (t *bt) typeTool(ctx context.Context, call tools.Call) (tools.Result, error
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, prefix, "type", fmt.Sprintf("输入到 [%d]", n), 0, 0, started)
+	return t.snapWithStep(ctx, call, s, prefix, "type", fmt.Sprintf("输入到 [%d]", n), 0, 0, started)
 }
 
 func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -516,7 +516,7 @@ func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, "Went back.\n", "back", "返回上一页", 0, 0, started)
+	return t.snapWithStep(ctx, call, s, "Went back.\n", "back", "返回上一页", 0, 0, started)
 }
 
 // safeURL drops the query and fragment (they can carry login tokens).

@@ -156,6 +156,17 @@ func TestSafeWorkspaceCommandPolicy(t *testing.T) {
 		"git -c core.fsmonitor=/tmp/evil status",
 		"git -C /other status",
 		"awk {print} file.txt",
+		// Sticky short flags, sed script I/O, and rg --pre command execution
+		"grep -f/etc/passwd foo .",
+		"grep --file=/etc/passwd foo .",
+		"make -C/tmp",
+		"make -C /tmp",
+		"go build -o/tmp/evil .",
+		"sed 1r/etc/passwd file.txt",
+		"sed -n 1p file.txt",
+		"rg --pre sh foo .",
+		"rg --pre=sh foo .",
+		"rg --pre-glob *.txt foo .",
 	} {
 		if safeWorkspaceCommand(map[string]string{"command": command}, "") {
 			t.Errorf("expected command to require approval: %q", command)

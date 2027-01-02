@@ -571,10 +571,10 @@ func (s *Service) stopLocal() {
 	s.lc.mu.Lock()
 	cmd, stop := s.lc.cmd, s.lc.stop
 	s.lc.cmd, s.lc.stop, s.lc.running = nil, nil, false
-	s.lc.mu.Unlock()
 	if stop != nil {
 		close(stop)
 	}
+	s.lc.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		// the run loop owns Wait; here: signal, then watch the pid until it is gone
 		pid := cmd.Process.Pid

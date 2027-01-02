@@ -811,8 +811,7 @@ func normalizeSLSValue(col, s string, isAnalytic bool) any {
 				return iv
 			}
 			return s
-		}
-		if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+		} else if errors.Is(err, strconv.ErrRange) {
 			return s
 		}
 		if fv, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {

@@ -125,6 +125,9 @@ func (t *bt) screenshotTool(ctx context.Context, call tools.Call) (tools.Result,
 		return fail(err)
 	}
 	defer cancel()
+	if err := t.leftAllowlist(ctx, call, s); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 
 	s.SetAgentStatus(ctx, "正在截取页面画面…", 0, 0, false)
 	img, err := s.Screenshot(ctx)
@@ -216,7 +219,7 @@ func (t *bt) scrollTool(ctx context.Context, call tools.Call) (tools.Result, err
 		return fail(err)
 	}
 	time.Sleep(180 * time.Millisecond)
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Scrolled %s by %.0fpx.\n", dirLbl, absf(dy)), "scroll", dirLbl, x, y, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Scrolled %s by %.0fpx.\n", dirLbl, absf(dy)), "scroll", dirLbl, x, y, started)
 }
 
 func absf(v float64) float64 {
@@ -264,7 +267,7 @@ func (t *bt) hoverTool(ctx context.Context, call tools.Call) (tools.Result, erro
 		return fail(err)
 	}
 	time.Sleep(150 * time.Millisecond)
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Hovered [%d].\n", n), "hover", lbl, x, y, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Hovered [%d].\n", n), "hover", lbl, x, y, started)
 }
 
 // ---- browser_select ----
@@ -290,6 +293,9 @@ func (t *bt) selectTool(ctx context.Context, call tools.Call) (tools.Result, err
 		return fail(err)
 	}
 	defer cancel()
+	if err := t.leftAllowlist(ctx, call, s); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	rf, _, ok := t.lookup(call.Agent, n)
 	if !ok {
 		return tools.Errorf(staleMsg, n), nil
@@ -314,7 +320,7 @@ func (t *bt) selectTool(ctx context.Context, call tools.Call) (tools.Result, err
 	if err := settle(ctx, s); err != nil {
 		return fail(err)
 	}
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Selected %q in [%d].\n", r.Selected, n), "select", lbl, 0, 0, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Selected %q in [%d].\n", r.Selected, n), "select", lbl, 0, 0, started)
 }
 
 // ---- browser_press_key ----
@@ -338,7 +344,7 @@ func (t *bt) pressKeyTool(ctx context.Context, call tools.Call) (tools.Result, e
 	if err := settle(ctx, s); err != nil {
 		return fail(err)
 	}
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Pressed %s.\n", key), "key", lbl, 0, 0, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Pressed %s.\n", key), "key", lbl, 0, 0, started)
 }
 
 // ---- browser_tabs ----
@@ -494,18 +500,18 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 				dy = -dy
 			}
 			if err := s.Scroll(ctx, 0, 0, dy); err != nil {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d scroll failed: %v", i+1, err), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d scroll failed: %v", i+1, err), started)
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. scroll %.0fpx", i+1, dy))
 		case "press_key":
 			if err := s.Key(ctx, st.Key); err != nil {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d press_key failed: %v", i+1, err), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d press_key failed: %v", i+1, err), started)
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. press_key %s", i+1, st.Key))
 		case "click", "hover":
 			rf, pr, ok := t.lookup(call.Agent, st.Ref)
 			if !ok {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
 			}
 			var r struct {
 				Error   string  `json:"error"`
@@ -514,16 +520,16 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 				Y       float64 `json:"y"`
 			}
 			if err := s.EvalFrame(ctx, rf.frame, fmt.Sprintf(prepareClickJS, rf.local, rf.frame == ""), &r); err != nil || r.Error != "" {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: element [%d] stale", i+1, st.Ref), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: element [%d] stale", i+1, st.Ref), started)
 			}
 			x, y, vis, err := toPage(ctx, s, pr, rf.frame, r.X, r.Y)
 			if err != nil {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: %v", i+1, err), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: %v", i+1, err), started)
 			}
 			lastX, lastY = x, y
 			if act == "hover" {
 				if err := s.Hover(ctx, x, y); err != nil {
-					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d hover failed: %v", i+1, err), started)
+					return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d hover failed: %v", i+1, err), started)
 				}
 			} else if !r.Clicked {
 				if !vis {
@@ -532,43 +538,43 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 					err = s.Click(ctx, x, y)
 				}
 				if err != nil {
-					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d click failed: %v", i+1, err), started)
+					return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d click failed: %v", i+1, err), started)
 				}
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. %s [%d]", i+1, act, st.Ref))
 		case "type":
 			rf, _, ok := t.lookup(call.Agent, st.Ref)
 			if !ok {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
 			}
 			var r struct {
 				Error     string `json:"error"`
 				Sensitive string `json:"sensitive"`
 			}
 			if err := s.EvalFrame(ctx, rf.frame, fmt.Sprintf(prepareTypeJS, rf.local, rf.frame == ""), &r); err != nil {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: %v", i+1, err), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: %v", i+1, err), started)
 			}
 			if r.Sensitive != "" {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d refused: [%d] is a %s field (use browser_request_takeover or browser_vault_fill)", i+1, st.Ref, r.Sensitive), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d refused: [%d] is a %s field (use browser_request_takeover or browser_vault_fill)", i+1, st.Ref, r.Sensitive), started)
 			}
 			if r.Error != "" {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: %s", i+1, r.Error), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: %s", i+1, r.Error), started)
 			}
 			if st.Text != "" {
 				if err := s.InsertText(ctx, st.Text); err != nil {
-					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d type failed: %v", i+1, err), started)
+					return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d type failed: %v", i+1, err), started)
 				}
 			}
 			if st.Submit {
 				if err := s.Key(ctx, "Enter"); err != nil {
-					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d typed into [%d] but submit failed: %v", i+1, st.Ref, err), started)
+					return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d typed into [%d] but submit failed: %v", i+1, st.Ref, err), started)
 				}
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. type into [%d]", i+1, st.Ref))
 		case "select":
 			rf, _, ok := t.lookup(call.Agent, st.Ref)
 			if !ok {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: "+staleMsg, i+1, st.Ref), started)
 			}
 			vb, _ := json.Marshal(st.Value)
 			lb, _ := json.Marshal(st.Label)
@@ -577,11 +583,11 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 				Selected string `json:"selected"`
 			}
 			if err := s.EvalFrame(ctx, rf.frame, fmt.Sprintf(selectOptionJS, rf.local, string(vb), string(lb)), &r); err != nil || r.Error != "" {
-				return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d select failed: %s %v", i+1, r.Error, err), started)
+				return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d select failed: %s %v", i+1, r.Error, err), started)
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. select %q in [%d]", i+1, r.Selected, st.Ref))
 		default:
-			return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: unknown action %q", i+1, st.Action), started)
+			return t.batchPartial(ctx, call, s, logLines, fmt.Sprintf("step %d: unknown action %q", i+1, st.Action), started)
 		}
 		// Give the page time between actions. The final settle below
 		// already waits for the last action's navigation.
@@ -600,12 +606,12 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 		return tools.Errorf("%v", err), nil
 	}
 	prefix := fmt.Sprintf("Completed batch (%d steps):\n%s\n\n", len(logLines), strings.Join(logLines, "\n"))
-	return t.snapWithStep(ctx, s, prefix, "batch", fmt.Sprintf("批量完成 %d 步操作", len(logLines)), lastX, lastY, started)
+	return t.snapWithStep(ctx, call, s, prefix, "batch", fmt.Sprintf("批量完成 %d 步操作", len(logLines)), lastX, lastY, started)
 }
 
-func (t *bt) batchPartial(ctx context.Context, s *browser.Session, done []string, errMsg string, started time.Time) (tools.Result, error) {
+func (t *bt) batchPartial(ctx context.Context, call tools.Call, s *browser.Session, done []string, errMsg string, started time.Time) (tools.Result, error) {
 	prefix := fmt.Sprintf("Batch stopped early: %s\nCompleted before stop:\n%s\n\n", errMsg, strings.Join(done, "\n"))
-	res, err := t.snapWithStep(ctx, s, prefix, "batch", "批量操作中止: "+textutil.TruncateBytes(errMsg, 60), 0, 0, started)
+	res, err := t.snapWithStep(ctx, call, s, prefix, "batch", "批量操作中止: "+textutil.TruncateBytes(errMsg, 60), 0, 0, started)
 	res.IsError = true
 	return res, err
 }
@@ -635,6 +641,9 @@ func (t *bt) vaultFillTool(ctx context.Context, call tools.Call) (tools.Result, 
 		return fail(err)
 	}
 	defer cancel()
+	if err := t.leftAllowlist(ctx, call, s); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	rf, _, ok := t.lookup(call.Agent, n)
 	if !ok {
 		return tools.Errorf(staleMsg, n), nil
@@ -669,7 +678,7 @@ func (t *bt) vaultFillTool(ctx context.Context, call tools.Call) (tools.Result, 
 	if r.Error != "" {
 		return tools.Errorf("vault fill [%d]: %s", n, r.Error), nil
 	}
-	return t.snapWithStep(ctx, s, fmt.Sprintf("Filled [%d] securely from %s (plaintext never exposed).\n", n, secretRef), "vault_fill", "安全填入保管库密钥", 0, 0, started)
+	return t.snapWithStep(ctx, call, s, fmt.Sprintf("Filled [%d] securely from %s (plaintext never exposed).\n", n, secretRef), "vault_fill", "安全填入保管库密钥", 0, 0, started)
 }
 
 // ---- browser_task (Independent Browser Subagent with Isolated Context + Host-Verified Facts!) ----
@@ -739,9 +748,12 @@ func (t *bt) browserTaskTool(ctx context.Context, call tools.Call) (tools.Result
 	}, nil
 }
 
-// snapWithStep runs fullSnapshot, drains diagnostics, records a timeline step,
-// and updates the live status overlay.
-func (t *bt) snapWithStep(ctx context.Context, s *browser.Session, prefix, action, stepSummary string, x, y float64, started time.Time) (tools.Result, error) {
+// snapWithStep enforces leftAllowlist, runs fullSnapshot, drains diagnostics,
+// records a timeline step, and updates the live status overlay.
+func (t *bt) snapWithStep(ctx context.Context, call tools.Call, s *browser.Session, prefix, action, stepSummary string, x, y float64, started time.Time) (tools.Result, error) {
+	if err := t.leftAllowlist(ctx, call, s); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	res, err := t.snap(ctx, s, prefix)
 	if err != nil || res.IsError {
 		return res, err

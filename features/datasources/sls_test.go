@@ -227,6 +227,8 @@ func TestNormalizeSLSValueLargeInt64(t *testing.T) {
 		"1234567890123456789",
 		"-9007199254740993",
 		"18446744073709551615",
+		"99999999999999999999999999",
+		"-99999999999999999999999999",
 	} {
 		got := normalizeSLSValue("order_id", s, true)
 		if gotStr, ok := got.(string); !ok || gotStr != s {
