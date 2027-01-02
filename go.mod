@@ -7,25 +7,25 @@ require (
 	github.com/ClickHouse/ch-go v0.76.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/aliyun/aliyun-log-go-sdk v0.1.134
-	github.com/anthropics/anthropic-sdk-go/v2 v2.26.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/bwmarrin/discordgo v0.29.0
-	github.com/chromedp/cdproto v0.162.4
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.8
+	github.com/chromedp/chromedp v0.25.0
 	github.com/cli/go-gh/v2 v2.17.1
 	github.com/coder/websocket v1.8.17
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v1.0.0-beta.20
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/uuid v1.6.0
-	github.com/jackc/pgx/v5 v5.13.0
-	github.com/larksuite/oapi-sdk-go/v3 v3.15.0
+	github.com/jackc/pgx/v5 v5.14.1
+	github.com/larksuite/oapi-sdk-go/v3 v3.17.0
 	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mozillazg/go-pinyin v0.21.0
-	github.com/openai/openai-go/v4 v4.15.0
-	github.com/pierrec/lz4/v4 v4.1.33
+	github.com/openai/openai-go/v4 v4.17.0
+	github.com/pierrec/lz4/v4 v4.2.0
 	github.com/pkg/sftp v1.13.13
 	github.com/shopspring/decimal v1.6.0
 	github.com/slack-go/slack v0.36.0
