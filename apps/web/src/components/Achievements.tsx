@@ -116,7 +116,7 @@ export function AchievementsPage() {
         setData(r);
         setErr("");
         if (scope === "global" && r.unread > 0) {
-          void AchievementsAPI.markSeen();
+          void AchievementsAPI.markSeen().catch(() => {});
         }
       },
       (e) => n === seq.current && setErr(errMsg(e)),
@@ -243,6 +243,7 @@ export function AchievementsPage() {
   const prismCount = data?.tierCounts?.[5] ?? 0;
 
   const openTab = (next: Tab) => setTab(next);
+  const closeDetail = useCallback(() => setDetailId(""), []);
 
   return (
     <div className="center achshell">
@@ -264,14 +265,28 @@ export function AchievementsPage() {
               title={t("ach.loadFailed")}
               desc={err}
               action={
-                <button className="btn" type="button" onClick={load}>
-                  {t("common.retry")}
-                </button>
+                <>
+                  {scope !== "global" && (
+                    <button
+                      className="btn pri"
+                      type="button"
+                      onClick={() => {
+                        setErr("");
+                        setScope("global");
+                      }}
+                    >
+                      {t("ach.backToAll")}
+                    </button>
+                  )}
+                  <button className="btn" type="button" onClick={load}>
+                    {t("common.retry")}
+                  </button>
+                </>
               }
             />
           )}
 
-          {data && rank && (
+          {!err && data && rank && (
             <>
               {/* ---------- Hero: rank, title, XP, stats, showcase ---------- */}
               <section className={`ach-hero rk-${rankTier(rank.level)}`}>
@@ -576,7 +591,7 @@ export function AchievementsPage() {
             setDetailId("");
             setTab("sets");
           }}
-          onClose={() => setDetailId("")}
+          onClose={closeDetail}
         />
       )}
     </div>
@@ -1041,7 +1056,7 @@ function Journal({ entries, badgeById, onOpen }: { entries: AchievementSnapshot[
               const b = badgeById.get(e.badgeId);
               const ag = e.agent ? liveAgents[e.agent] : undefined;
               return (
-                <li key={`${e.badgeId}-${e.tier}`}>
+                <li key={`${e.badgeId}-${e.tier}-${e.at}`}>
                   <button type="button" onClick={() => onOpen(e.badgeId)} className={`t-${e.tier}`}>
                     <span className="time">{new Date(e.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
                     <span className="dot" />

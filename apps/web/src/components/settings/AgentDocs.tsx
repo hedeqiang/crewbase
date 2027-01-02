@@ -45,14 +45,6 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
   const [email, setEmail] = useState(st?.local?.email || "");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isComposing(e)) return;
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
   const connected = !!st?.connected;
   const run = async (fn: () => Promise<AgentDocsStatus>, ok?: string) => {
     setBusy(true);
@@ -72,7 +64,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
 
   return createPortal(
     <>
-      <Dialog onClose={onClose} className="mkdlg addlg" labelledBy="adTitle">
+      <Dialog canClose={() => !busy} onClose={onClose} className="mkdlg addlg" labelledBy="adTitle">
         <div className="mhd">
           <AgentDocsIcon size={32} />
           <h3 id="adTitle">Open Agent Artifacts</h3>

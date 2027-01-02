@@ -91,6 +91,7 @@ export function BadgeMarks({ agent }: { agent: AgentView }) {
 export function ProfileSection({ agent }: { agent: AgentView }) {
   const p = useProfile(agent);
   const models = useStore((s) => s.models);
+  const canOpenHall = useStore((s) => s.tier === "desktop");
   const [more, setMore] = useState(false);
   if (agent.kind === "chat" || !p) return null;
   const earned = p.badges.filter((b) => b.earned);
@@ -169,17 +170,23 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
             {earned.length ? (
               earned.slice(0, 6).map((b) => {
                 const lv = b.tier ?? 1;
-                return (
+                const tip = `${badgeDesc(b.id)} (${t(`ach.tierFull.${lv}` as Key)})`;
+                return canOpenHall ? (
                   <button
                     key={b.id}
                     type="button"
                     className={`tierpill t-${lv}`}
-                    title={`${badgeDesc(b.id)} (${t(`ach.tierFull.${lv}` as Key)})`}
+                    title={tip}
                     onClick={() => openAchievements({ agent: agent.id, badgeId: normId(b.id) })}
                   >
                     {badgeCenterIcon(normId(b.id), 11)}
                     {badgeName(b.id)}
                   </button>
+                ) : (
+                  <span key={b.id} className={`tierpill t-${lv}`} title={tip}>
+                    {badgeCenterIcon(normId(b.id), 11)}
+                    {badgeName(b.id)}
+                  </span>
                 );
               })
             ) : (
@@ -237,13 +244,8 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
                 const lv = b.tier ?? (b.earned ? 1 : 0);
                 const nextGoal = b.nextGoal || b.goal;
                 const pct = nextGoal > 0 ? Math.min(100, (b.progress / nextGoal) * 100) : 0;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className={"apf-cell" + (b.earned ? " got" : "")}
-                    onClick={() => openAchievements({ agent: agent.id, badgeId: normId(b.id) })}
-                  >
+                const content = (
+                  <>
                     <BadgeCrest id={normId(b.id)} tier={lv} size={28} showPips={false} />
                     <span className="apf-ct">
                       <b>{badgeName(b.id)}</b>
@@ -254,14 +256,30 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
                         <i style={{ width: pct + "%" }} />
                       </span>
                     )}
+                  </>
+                );
+                return canOpenHall ? (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={"apf-cell" + (b.earned ? " got" : "")}
+                    onClick={() => openAchievements({ agent: agent.id, badgeId: normId(b.id) })}
+                  >
+                    {content}
                   </button>
+                ) : (
+                  <div key={b.id} className={"apf-cell" + (b.earned ? " got" : "")}>
+                    {content}
+                  </div>
                 );
               })}
             </div>
-            <button type="button" className="btn ghost sm apf-allbtn" onClick={() => openAchievements({ agent: agent.id })}>
-              <Trophy size={12} />
-              {t("ach.openAgentHall")}
-            </button>
+            {canOpenHall && (
+              <button type="button" className="btn ghost sm apf-allbtn" onClick={() => openAchievements({ agent: agent.id })}>
+                <Trophy size={12} />
+                {t("ach.openAgentHall")}
+              </button>
+            )}
           </div>
         )}
       </div>

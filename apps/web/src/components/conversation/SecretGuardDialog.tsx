@@ -1,5 +1,5 @@
 import "../../styles/secret-guard.css";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { AlertTriangle, Check, KeyRound, Lock, ShieldAlert, X } from "lucide-react";
 import { Dialog, DialogTitle } from "../Dialog";
 import { t } from "../../i18n";
@@ -48,8 +48,10 @@ export default function SecretGuardDialog({
 }: SecretGuardDialogProps) {
   const issues = useMemo(() => (canStore ? validateGuardItems(items) : {}), [canStore, items]);
   const checkedCount = useMemo(() => items.filter((it) => it.checked).length, [items]);
+  const savedCount = useMemo(() => items.filter((it) => it.saved).length, [items]);
   const hasIssues = Object.keys(issues).length > 0;
   const canConfirmStore = canStore && checkedCount > 0 && !hasIssues && !busy;
+  const backBtnRef = useRef<HTMLButtonElement>(null);
 
   const toggleItem = (idx: number) => {
     if (busy || items[idx]?.saved) return;
@@ -66,6 +68,7 @@ export default function SecretGuardDialog({
       portal
       className="sg-modal"
       role="dialog"
+      initialFocus={!canStore ? backBtnRef : undefined}
       onClose={onCancel}
       canClose={() => !busy}
     >
@@ -171,6 +174,13 @@ export default function SecretGuardDialog({
           })}
         </div>
 
+        {savedCount > 0 && (
+          <div className="sg-notice" role="status">
+            <Lock size={14} aria-hidden="true" />
+            <span>{t("sec.guardPartialSavedNote", { n: savedCount })}</span>
+          </div>
+        )}
+
         {error && (
           <div className="sg-err" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -179,13 +189,19 @@ export default function SecretGuardDialog({
         )}
 
         <div className="mft sg-foot">
-          <button type="button" className="btn ghost sm" disabled={busy} onClick={onCancel}>
+          <button
+            ref={backBtnRef}
+            type="button"
+            className={canStore ? "btn ghost sm" : "btn pri sm"}
+            disabled={busy}
+            onClick={onCancel}
+          >
             {t(canStore ? "common.cancel" : "sec.backToEdit")}
           </button>
           <span className="sg-sp" />
           {mode === "send" && (
             <button type="button" className="btn sm" disabled={busy} onClick={onSendRaw}>
-              {t("sec.guardSendRaw")}
+              {t(savedCount > 0 ? "sec.guardSendPartial" : "sec.guardSendRaw")}
             </button>
           )}
           {canStore && (

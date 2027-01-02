@@ -4,14 +4,17 @@ import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
-import { Suspense, useCallback, useEffect, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import { lazyRetry } from "../lib/chunks";
 import { ownSend } from "../lib/ownSend";
 import { meetingLayout } from "../lib/primaryAgent";
+import { mayContainSecret } from "../lib/secretFastCheck";
+import type { SecretGuardItem } from "../lib/secretGuard";
 
 const Welcome = lazyRetry(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
 const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
+const SecretGuardDialog = lazyRetry(() => import("./conversation/SecretGuardDialog"));
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
@@ -113,6 +116,49 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const idle = agent.status !== "running" && agent.status !== "waiting" && !agent.paused && agent.queue.length === 0;
   const compactedUpto = proj.compactedUpto[agent.id] ?? 0;
   const lastTurn = proj.lastTurn[agent.id];
+  const models = useStore((s) => s.models);
+  const tier = useStore((s) => s.tier);
+  const linkCards = useStore((s) => s.linkCards);
+  const agentDocs = useStore((s) => s.agentDocs);
+  const approvals = useStore((s) => s.approvals);
+
+  type ResendGuardState = {
+    seq: number;
+    sourceText: string;
+    partialText?: string;
+    items: SecretGuardItem[];
+    existingNames: Set<string>;
+    canStore: boolean;
+    unavailableReason?: string;
+    busy: boolean;
+    error?: string;
+    onDraftChange?: (next: string) => void;
+    resolve: (ok: boolean) => void;
+  };
+  const [resendGuard, setResendGuard] = useState<ResendGuardState | null>(null);
+  const resendGuardRef = useRef<ResendGuardState | null>(null);
+  resendGuardRef.current = resendGuard;
+  useEffect(
+    () => () => {
+      resendGuardRef.current?.resolve(false);
+    },
+    [],
+  );
+
+  const doResend = useCallback(
+    async (seq: number, text?: string): Promise<boolean> => {
+      try {
+        ownSend(sessionId);
+        await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
+        return true;
+      } catch (e) {
+        toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
+        return false;
+      }
+    },
+    [agent.id, sessionId, override],
+  );
+
   const actions = useMemo<MsgActions | null>(
     () =>
       oneToOne
@@ -121,25 +167,85 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             idle,
             compactedUpto,
             lastTurn,
-            resend: async (seq, text) => {
-              try {
-                ownSend(sessionId);
-                await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
-                return true;
-              } catch (e) {
-                toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
-                return false;
+            resend: async (seq, text, onDraftChange) => {
+              if (text && mayContainSecret(text)) {
+                let canStore = tier === "desktop";
+                let existingIds: string[] = [];
+                let unavailableReason: string | undefined;
+                if (canStore) {
+                  try {
+                    const r = await API.vault();
+                    existingIds = (r.items ?? []).map((it) => it.id);
+                  } catch (e) {
+                    canStore = false;
+                    unavailableReason = errMsg(e);
+                  }
+                }
+                try {
+                  const { prepareSecretGuardItems } = await import("../lib/secretGuard");
+                  const { items, existingNames } = prepareSecretGuardItems(text, existingIds, canStore);
+                  if (items.length > 0) {
+                    return await new Promise<boolean>((resolve) => {
+                      setResendGuard((prev) => {
+                        prev?.resolve(false);
+                        return {
+                          seq,
+                          sourceText: text,
+                          items,
+                          existingNames,
+                          canStore,
+                          unavailableReason,
+                          busy: false,
+                          onDraftChange,
+                          resolve,
+                        };
+                      });
+                    });
+                  }
+                } catch (e) {
+                  toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
+                  return false;
+                }
               }
+              return doResend(seq, text);
             },
           }
         : null,
-    [oneToOne, agent, idle, compactedUpto, lastTurn, sessionId, override],
+    [oneToOne, agent, idle, compactedUpto, lastTurn, tier, doResend],
   );
-  const models = useStore((s) => s.models);
-  const tier = useStore((s) => s.tier);
-  const linkCards = useStore((s) => s.linkCards);
-  const agentDocs = useStore((s) => s.agentDocs);
-  const approvals = useStore((s) => s.approvals);
+
+  const storeResendSecrets = async () => {
+    const guard = resendGuardRef.current;
+    if (!guard || guard.busy) return;
+    setResendGuard((g) => (g === guard ? { ...g, busy: true, error: undefined } : g));
+    try {
+      const { storeAndReplaceSecrets } = await import("../lib/secretGuard");
+      const res = await storeAndReplaceSecrets(
+        guard.sourceText,
+        guard.items,
+        { addSecret: API.addSecret, replaceSecret: API.replaceSecret },
+        { overwriteAllowed: guard.existingNames, formatError: errMsg },
+      );
+      if (!res.ok) {
+        const message = t("sec.guardStoreFailed", { error: res.error ?? "" });
+        toast(message, "error");
+        setResendGuard((g) =>
+          g && g.resolve === guard.resolve ? { ...g, busy: false, items: res.items, partialText: res.text, error: message } : g,
+        );
+        return;
+      }
+      const totalStored = res.items.filter((it) => it.checked && it.saved).length;
+      setResendGuard(null);
+      toast(t("sec.guardSavedToast", { n: totalStored }));
+      const ok = await doResend(guard.seq, res.text);
+      if (!ok) guard.onDraftChange?.(res.text);
+      guard.resolve(ok);
+    } catch (e) {
+      const message = t("sec.guardStoreFailed", { error: errMsg(e) });
+      toast(message, "error");
+      setResendGuard((g) => (g && g.resolve === guard.resolve ? { ...g, busy: false, error: message } : g));
+    }
+  };
   const pendingApprovalAgents = useMemo(() => {
     const set = new Set<string>();
     for (const a of approvals) if (a.session === sessionId) set.add(a.agent);
@@ -181,6 +287,38 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <WaitingFor runs={main.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} meeting={meeting?.composer} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
+      {resendGuard && (
+        <Suspense fallback={null}>
+          <SecretGuardDialog
+            items={resendGuard.items}
+            existingNames={resendGuard.existingNames}
+            canStore={resendGuard.canStore}
+            unavailableReason={resendGuard.unavailableReason}
+            mode="send"
+            busy={resendGuard.busy}
+            error={resendGuard.error}
+            onChangeItems={(updater) => setResendGuard((g) => (g ? { ...g, items: updater(g.items), error: undefined } : null))}
+            onStore={() => void storeResendSecrets()}
+            onSendRaw={() => {
+              const guard = resendGuardRef.current;
+              if (!guard || guard.busy) return;
+              const toSend = guard.partialText ?? guard.sourceText;
+              setResendGuard(null);
+              void doResend(guard.seq, toSend).then((ok) => {
+                if (!ok && guard.partialText) guard.onDraftChange?.(guard.partialText);
+                guard.resolve(ok);
+              });
+            }}
+            onCancel={() => {
+              const guard = resendGuardRef.current;
+              if (!guard || guard.busy) return;
+              if (guard.partialText) guard.onDraftChange?.(guard.partialText);
+              setResendGuard(null);
+              guard.resolve(false);
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
   // a channel's feed and composer in a column, its open topic beside them

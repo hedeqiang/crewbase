@@ -157,6 +157,7 @@ function isLikelyPlaceholder(val: string, kind: SecretKind): boolean {
     const body = val
       .replace(/-----BEGIN [^-]+-----/, "")
       .replace(/-----END [^-]+-----/, "")
+      .replace(/\\[rn]/g, "")
       .replace(/\s+/g, "");
     if (body.length < 32) return true;
     if (body.includes("...") || /(?:placeholder|example|redacted|your|dummy|fake|sample)/i.test(body)) return true;
@@ -173,12 +174,24 @@ function isLikelyPlaceholder(val: string, kind: SecretKind): boolean {
 }
 
 const JWT_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
+const TWO_PART_TOKEN_RE = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}$/;
 
 /** Stricter check for unprefixed values (Bearer tokens and explicit assignments). */
 function isHighEntropySecret(val: string): boolean {
   if (val.length < 16 || val.length > 512) return false;
   if (/^(?:https?:\/\/|\/|\.\.?\/|\$|{|<)/i.test(val)) return false;
-  if (val.includes(".") && !JWT_RE.test(val)) return false;
+  if (val.includes(".") && !JWT_RE.test(val)) {
+    if (!TWO_PART_TOKEN_RE.test(val)) return false;
+    const [, tail] = val.split(".");
+    const tailHasAlpha = /[a-zA-Z]/.test(tail);
+    const hasDigit = /\d/.test(val);
+    if (!tailHasAlpha) return false;
+    if (hasDigit) {
+      if (shannonEntropy(tail) < 3.0) return false;
+    } else if (tail.length < 20 || shannonEntropy(tail) < 4.2) {
+      return false;
+    }
+  }
   const hasLower = /[a-z]/.test(val);
   const hasUpper = /[A-Z]/.test(val);
   const hasDigit = /\d/.test(val);
@@ -208,7 +221,7 @@ interface PatternDef {
 
 const PATTERNS: PatternDef[] = [
   {
-    re: /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----[ \t]*\r?\n(?:(?!-----BEGIN |-----END )[^\r\n]*\r?\n)*?-----END \1-----/g,
+    re: /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----(?:[ \t]*(?:\r?\n|(?:\\r)?\\n))(?:(?!-----BEGIN |-----END )(?:[^\r\n\\]|\\(?![rn]))*(?:\r?\n|(?:\\r)?\\n))*?-----END \1-----/g,
     kind: "pem_private_key",
     label: "PEM Private Key",
     defaultName: () => "private_key",
@@ -291,7 +304,7 @@ const PATTERNS: PatternDef[] = [
     validate: (val) => isHighEntropySecret(val),
   },
   {
-    re: /\b([A-Za-z0-9_-]{0,32}(?:api[_-]?key|secret(?:[_-]?access)?(?:[_-]?key)?|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|app[_-]?secret|signing[_-]?secret|webhook[_-]?secret|encrypt[_-]?key|verification[_-]?token|password|passwd))\s*(?:=|:|：)\s*["']?([A-Za-z0-9\-._~+/=]{16,256})["']?(?=[\s,;)}\]"']|$)/gi,
+    re: /\b([A-Za-z0-9_-]{0,32}(?:api[_-]?key|secret(?:[_-]?access)?(?:[_-]?key)?|(?:access|auth|verification|api|bot|refresh|session|personal|bearer|oauth)[_-]?token|private[_-]?key|client[_-]?secret|app[_-]?secret|signing[_-]?secret|webhook[_-]?secret|encrypt[_-]?key|password|passwd))["']?\s*(?:=|:|：)\s*["']?([A-Za-z0-9\-._~+/=]{16,256})["']?(?=[\s,;)}\]"']|$)/gi,
     kind: "env_secret",
     label: "API Key / Secret",
     keyGroup: 1,
@@ -312,7 +325,7 @@ const PATTERNS: PatternDef[] = [
 /** Look immediately before matchIndex for an env-var style hint like `STRIPE_KEY=`. */
 function contextNameHint(text: string, matchIndex: number): string | null {
   const before = text.slice(Math.max(0, matchIndex - 48), matchIndex);
-  const m = /\b([A-Za-z][A-Za-z0-9_-]{1,36})\s*(?:=|:|：)\s*["']?$/.exec(before);
+  const m = /\b([A-Za-z][A-Za-z0-9_-]{1,36})["']?\s*(?:=|:|：)\s*["']?$/.exec(before);
   if (!m) return null;
   const cand = m[1];
   if (/^(authorization|bearer|header|value|secret|token|key)$/i.test(cand) || isReservedSecretName(cand)) return null;

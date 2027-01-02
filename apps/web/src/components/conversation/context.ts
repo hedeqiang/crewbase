@@ -14,7 +14,7 @@ export interface MsgActions {
   /** the last finished turn, when nothing came after it */
   lastTurn?: { item: string; from: number };
   /** regenerate (no text) or edit and resend from the user message seq */
-  resend: (seq: number, text?: string) => Promise<boolean>;
+  resend: (seq: number, text?: string, onDraftChange?: (next: string) => void) => Promise<boolean>;
 }
 
 /** The pager lives in the original question's action bar, including on older pages. */

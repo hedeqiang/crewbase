@@ -236,12 +236,39 @@ export function connectEvents() {
 export function disconnectEvents() {
   es?.close();
   es = null;
+  retry = 0;
   window.clearTimeout(retryTimer);
+  retryTimer = undefined;
   resetSyncState();
+  for (const files of Object.values(getState().attach)) {
+    for (const file of files) {
+      file.controller?.abort();
+      if (file.preview) URL.revokeObjectURL(file.preview);
+    }
+  }
   setState((s) => ({
+    connected: false,
     streams: streamBuffer.discard(s.streams, () => true),
     doing: {},
+    liveModel: {},
     me: null,
+    agents: {},
+    agentsLoaded: false,
+    sessions: {},
+    sessionsLoaded: false,
+    channels: {},
+    summaries: {},
+    events: {},
+    loadErr: {},
+    current: null,
+    subView: null,
+    recentSessions: [],
+    approvals: [],
+    agentDocs: null,
+    docsOpen: null,
+    computer: null,
+    browser: {},
+    attach: {},
     drafts: {},
     replyTo: {},
     composers: {},

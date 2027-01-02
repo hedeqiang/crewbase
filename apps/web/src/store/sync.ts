@@ -181,8 +181,13 @@ async function newChatOnce(folder?: string, draft?: string, localAgent?: string)
   }
 }
 
+let agentsGen = 0;
+
 export async function refreshAgents() {
+  const gen = ++agentsGen;
+  const token = getToken();
   const r = await API.agents();
+  if (gen !== agentsGen || token !== getToken()) return;
   const agents: Record<string, AgentView> = {};
   for (const a of r.agents) agents[a.id] = a;
   setState({ agents, agentsLoaded: true });
@@ -449,9 +454,12 @@ export function forgetSession(id: string, agent?: string, replacement?: string) 
     window.clearTimeout(timer);
     readTimers.delete(id);
   }
-  for (const file of getState().attach[id] ?? []) {
-    file.controller?.abort();
-    if (file.preview) URL.revokeObjectURL(file.preview);
+  for (const [key, files] of Object.entries(getState().attach)) {
+    if (key !== id && !key.startsWith(id + "#t")) continue;
+    for (const file of files) {
+      file.controller?.abort();
+      if (file.preview) URL.revokeObjectURL(file.preview);
+    }
   }
   setState((s) => {
     const recentSessions = s.recentSessions.filter((x) => x !== id);
@@ -477,7 +485,7 @@ export function forgetSession(id: string, agent?: string, replacement?: string) 
       suggestions: withoutSession(s.suggestions),
       openTopic: omit(s.openTopic, id),
       loadErr: omit(s.loadErr, id),
-      attach: omit(s.attach, id),
+      attach: withoutSession(s.attach),
       streams: streamBuffer.discard(
         s.streams,
         (key) => key.startsWith(id + "|") || (!!agent && key.endsWith("|" + agent)),
@@ -516,7 +524,13 @@ export async function patchProfile(b: { displayName?: string; dndUntil?: string 
       },
     }));
   } catch (e) {
-    setState({ profile: prev });
+    setState((s) => ({
+      profile: {
+        ...s.profile,
+        ...("displayName" in b ? { displayName: prev.displayName } : {}),
+        ...("dndUntil" in b ? { dndUntil: prev.dndUntil } : {}),
+      },
+    }));
     toastError(e);
   }
 }
@@ -632,6 +646,9 @@ export async function refreshAgent(id: string) {
 }
 
 export function resetSyncState() {
+  agentsGen++;
+  sessionsGen++;
+  approvalRead++;
   stopModelsTick();
   sessionSync.disconnect();
   resyncPending = null;
